@@ -71,11 +71,61 @@ function aa(size, x, y, test) {
   return hit / (S * S);
 }
 
-const black = (x, y, s) => [0, 0, 0, Math.round(255 * aa(s, x, y, bellCoverage))];
-const white = (x, y, s) => [255, 255, 255, Math.round(255 * aa(s, x, y, bellCoverage))];
+// --- Tray state icons ------------------------------------------------------
+// Shapes differ per state (not just color) so they read on macOS, where menu
+// bar "template" icons are monochrome and tinted by the system.
+//   off       hollow bell with a slash
+//   activated solid bell (on, asleep, waiting for a wake word)
+//   awake     solid bell with sound waves (listening + typing)
+
+const scaled = (k, cy = 0.5) => (u, v) => bellCoverage(0.5 + (u - 0.5) / k, cy + (v - cy) / k);
+
+function outline(shape, d) {
+  return (u, v) => {
+    if (!shape(u, v)) return false;
+    for (let a = 0; a < 8; a++) {
+      const t = (a * Math.PI) / 4;
+      if (!shape(u + d * Math.cos(t), v + d * Math.sin(t))) return true;
+    }
+    return false;
+  };
+}
+
+function distToSegment(u, v, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const t = Math.max(0, Math.min(1, ((u - x1) * dx + (v - y1) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(u - (x1 + t * dx), v - (y1 + t * dy));
+}
+
+const bigBell = scaled(1.0);
+const offShape = (u, v) => {
+  const d = distToSegment(u, v, 0.12, 0.1, 0.88, 0.9);
+  if (d <= 0.055) return true; // the slash
+  if (d <= 0.13) return false; // clear gap around it
+  return outline(bigBell, 0.085)(u, v);
+};
+
+const activatedShape = bigBell;
+
+const smallBell = scaled(0.66, 0.5);
+const awakeShape = (u, v) => {
+  if (smallBell(u, v)) return true;
+  const r = Math.hypot(u - 0.5, v - 0.5);
+  const ang = Math.abs(Math.atan2(v - 0.5, Math.abs(u - 0.5))); // 0 = horizontal
+  if (ang > 0.6) return false;
+  return Math.abs(r - 0.37) <= 0.045 || Math.abs(r - 0.48) <= 0.045;
+};
+
+const SHAPES = { off: offShape, activated: activatedShape, awake: awakeShape };
+// Windows/Linux trays are full color, so add a color cue on top of shape.
+const COLORS = { off: [150, 150, 150], activated: [255, 255, 255], awake: [245, 190, 40] };
+
+const mono = (shape) => (x, y, s) => [0, 0, 0, Math.round(255 * aa(s, x, y, shape))];
+const colored = (shape, [r, g, b]) => (x, y, s) => [r, g, b, Math.round(255 * aa(s, x, y, shape))];
+
 const appIcon = (x, y, s) => {
   const inCircle = aa(s, x, y, (u, v) => Math.hypot(u - 0.5, v - 0.5) <= 0.48);
-  const bell = aa(s, x, y, (u, v) => bellCoverage(0.5 + (u - 0.5) / 0.7, 0.5 + (v - 0.5) / 0.7));
+  const bell = aa(s, x, y, scaled(0.7));
   // Navy disc with a gold bell.
   const r = Math.round(20 + (245 - 20) * bell);
   const g = Math.round(40 + (190 - 40) * bell);
@@ -84,13 +134,13 @@ const appIcon = (x, y, s) => {
 };
 
 fs.mkdirSync(OUT, { recursive: true });
-const files = {
-  'trayTemplate.png': png(16, black),
-  'trayTemplate@2x.png': png(32, black),
-  'tray.png': png(16, white),
-  'tray@2x.png': png(32, white),
-  'icon.png': png(512, appIcon),
-};
+const files = { 'icon.png': png(512, appIcon) };
+for (const [state, shape] of Object.entries(SHAPES)) {
+  files[`tray-${state}Template.png`] = png(16, mono(shape));
+  files[`tray-${state}Template@2x.png`] = png(32, mono(shape));
+  files[`tray-${state}.png`] = png(16, colored(shape, COLORS[state]));
+  files[`tray-${state}@2x.png`] = png(32, colored(shape, COLORS[state]));
+}
 for (const [name, buf] of Object.entries(files)) {
   fs.writeFileSync(path.join(OUT, name), buf);
   console.log('wrote assets/' + name);

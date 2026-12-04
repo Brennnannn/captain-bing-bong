@@ -2,7 +2,26 @@
 
 A system tray / menu bar app built with [Electron](https://www.electronjs.org/).
 
-Click the bell in your tray (menu bar on macOS) to open a small popover window. Right-click for the menu (on Linux, the menu opens on any click).
+Click the bell in your tray (menu bar on macOS) to open settings. Right-click for the menu (on Linux, the menu opens on any click).
+
+## States
+
+| Tray icon | State | Meaning |
+| --------- | ----- | ------- |
+| hollow bell, slashed | **Off** | Not listening. |
+| solid bell | **Activated** (asleep) | On, but only listening for a wake word. |
+| bell with sound waves | **Awake** | Listening and typing what you say. |
+
+Activating (hotkey or button) starts **Awake**. After the sleep timer passes with no speech it drops to **Activated**; saying a wake word brings it back to **Awake**. On Windows/Linux the icon is also grey / white / gold.
+
+## Settings
+
+- **Activation hotkey**: toggles on/off from anywhere. Default `Ctrl+Shift+Space` (`⌘⇧Space` on macOS). Click the field and press a new combo; it needs a modifier unless it's an F-key.
+- **Sleep timer**: seconds without speech, while awake, before a wake word is needed again. `0` = never sleep.
+- **Wake words**: words or phrases that wake it. Matching ignores case, accents and punctuation, and only matches whole words.
+- **Activate / Deactivate**: same as the hotkey.
+
+Settings save as you change them, to `settings.json` in the app's user-data folder.
 
 Goal: local speech-to-text that types straight into whatever app you're focused on. The text-output side is in place (`src/typing/`); speech input (Whisper) comes next.
 
@@ -28,13 +47,16 @@ npm start
 
 ```
 src/
-  main.js            Main process: tray, popover window, context menu, IPC
+  main.js            Main process: tray, popover, hotkey, context menu, IPC
+  state.js           Off / activated / awake state machine + sleep timer
+  settings.js        Settings defaults, validation, persistence
+  wake.js            Wake-word matching
   preload.js         Safe bridge exposing `window.bingBong` to the UI
   renderer/          Popover UI (HTML/CSS/JS)
   typing/            Types text into the focused app (see below)
 assets/
-  trayTemplate*.png  macOS menu bar icon (auto-tinted for light/dark)
-  tray*.png          Windows/Linux tray icon
+  tray-<state>Template*.png  macOS menu bar icons (auto-tinted for light/dark)
+  tray-<state>*.png          Windows/Linux tray icons
   icon.png           App icon
 scripts/
   generate-icons.js  Makes placeholder icons with no dependencies
@@ -65,7 +87,7 @@ typing.queueEdit(truncate, append, isFinal);
 typing.stopSession();
 ```
 
-The tray menu has a temporary **Type Test Phrase in 3s** item: pick it, click into any text field, and it types a phrase, then revises its last word.
+Typing only runs while **Awake**. The tray menu has a temporary **Debug: Type Test Phrase in 3s** item (enabled while Off): pick it, click into any text field, and it types a phrase, then revises its last word.
 
 ## Notes
 

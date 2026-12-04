@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'"
     />
     <title>Captain Bing Bong</title>
     <link rel="stylesheet" href="styles.css" />
@@ -13,20 +13,37 @@
     <main class="panel">
       <header>
         <img src="../../assets/icon.png" alt="" class="logo" />
-        <div>
+        <div class="title">
           <h1>Captain Bing Bong</h1>
-          <p id="meta" class="muted">Reporting for duty…</p>
+          <p class="status"><span id="dot" class="dot"></span><span id="stateLabel">Off</span></p>
         </div>
       </header>
 
-      <section class="content">
-        <p>Ahoy! This is your tray popover. Build your features here.</p>
-        <button id="bong" type="button">Bing Bong!</button>
-        <p id="count" class="muted">0 bongs</p>
+      <section class="settings">
+        <div class="field">
+          <label for="hotkey">Activation hotkey</label>
+          <button id="hotkey" type="button" class="hotkey" title="Click, then press a new shortcut"></button>
+          <p id="hotkeyHint" class="hint">Click, then press a new shortcut. Esc cancels.</p>
+        </div>
+
+        <div class="field">
+          <label for="sleep">Sleep timer</label>
+          <div class="row">
+            <input id="sleep" type="number" min="0" max="86400" step="5" inputmode="numeric" />
+            <span class="unit">seconds</span>
+          </div>
+          <p class="hint">After this long without speech, a wake word is needed again. 0 = never sleep.</p>
+        </div>
+
+        <div class="field">
+          <label for="wakeInput">Wake words</label>
+          <ul id="wakeList" class="chips"></ul>
+          <input id="wakeInput" type="text" placeholder="Add a wake word and press Enter" maxlength="60" />
+        </div>
       </section>
 
       <footer>
-        <button id="hide" type="button" class="ghost">Hide</button>
+        <button id="toggle" type="button" class="primary">Activate</button>
         <button id="quit" type="button" class="ghost">Quit</button>
       </footer>
     </main>
