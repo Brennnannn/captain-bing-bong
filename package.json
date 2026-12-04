@@ -1,0 +1,31 @@
+{
+  "name": "captain-bing-bong",
+  "productName": "Captain Bing Bong",
+  "version": "0.1.0",
+  "description": "Captain Bing Bong — a system tray / menu bar app built with Electron.",
+  "main": "src/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "icons": "node scripts/generate-icons.js",
+    "lint": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/renderer.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.captainbingbong.app",
+    "productName": "Captain Bing Bong",
+    "files": ["src/**/*", "assets/**/*", "package.json"],
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": ["dmg", "zip"],
+      "extendInfo": { "LSUIElement": true }
+    },
+    "win": { "target": ["nsis"] },
+    "linux": { "target": ["AppImage", "deb"], "category": "Utility" }
+  }
+}

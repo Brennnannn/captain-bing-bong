@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'"
+    />
+    <title>Captain Bing Bong</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <header>
+        <img src="../../assets/icon.png" alt="" class="logo" />
+        <div>
+          <h1>Captain Bing Bong</h1>
+          <p id="meta" class="muted">Reporting for duty…</p>
+        </div>
+      </header>
+
+      <section class="content">
+        <p>Ahoy! This is your tray popover. Build your features here.</p>
+        <button id="bong" type="button">Bing Bong!</button>
+        <p id="count" class="muted">0 bongs</p>
+      </section>
+
+      <footer>
+        <button id="hide" type="button" class="ghost">Hide</button>
+        <button id="quit" type="button" class="ghost">Quit</button>
+      </footer>
+    </main>
+    <script src="renderer.js"></script>
+  </body>
+</html>
