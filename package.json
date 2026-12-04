@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "icons": "node scripts/generate-icons.js",
+    "icons": "python scripts/build-icons.py",
     "lint": "node -e \"for (const f of require('fs').globSync('src/**/*.js')) require('child_process').execFileSync(process.execPath, ['--check', f], {stdio: 'inherit'})\"",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
@@ -24,6 +24,7 @@
     "files": [
       "src/**/*",
       "assets/**/*",
+      "!assets/source/**",
       "package.json",
       "!node_modules/@fugood/node-whisper-*-cuda/**",
       "!node_modules/@fugood/node-whisper-wasm/**",

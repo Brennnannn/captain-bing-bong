@@ -12,7 +12,7 @@
   <body>
     <main class="panel">
       <header>
-        <img src="../../assets/icon.png" alt="" class="logo" />
+        <img src="../../assets/logo.png" alt="" class="logo" />
         <div class="title">
           <h1>Captain Bing Bong</h1>
           <p class="status"><span id="dot" class="dot"></span><span id="stateLabel">Off</span></p>
@@ -29,6 +29,12 @@
           <label for="hotkey">Activation hotkey</label>
           <button id="hotkey" type="button" class="hotkey" title="Click, then press a new shortcut"></button>
           <p id="hotkeyHint" class="hint">Click, then press a new shortcut. Esc cancels.</p>
+        </div>
+
+        <div class="field">
+          <label for="mic">Microphone</label>
+          <select id="mic"></select>
+          <p id="micHint" class="hint" hidden></p>
         </div>
 
         <div class="field">

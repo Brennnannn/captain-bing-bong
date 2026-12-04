@@ -26,6 +26,7 @@ class SpeechService extends EventEmitter {
     this.engine = null;
     this.streamer = null;
     this.mic = new MicCapture();
+    this.mic.setDevice(this.micFromSettings());
     this.status = { phase: 'idle' };
     this.syncing = Promise.resolve();
 
@@ -112,7 +113,13 @@ class SpeechService extends EventEmitter {
     this.setStatus({ phase: 'ready', variant: this.engine.variant });
   }
 
+  micFromSettings() {
+    const { micDeviceId, micLabel } = this.getSettings();
+    return micDeviceId ? { deviceId: micDeviceId, label: micLabel } : null;
+  }
+
   settingsChanged() {
+    this.mic.setDevice(this.micFromSettings());
     if (this.streamer) this.streamer.setWakeWords(this.getSettings().wakeWords);
   }
 

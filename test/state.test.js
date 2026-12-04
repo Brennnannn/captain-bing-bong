@@ -81,3 +81,17 @@ test('settings sanitize and persist', () => {
   assert.strictEqual(createSettingsStore(dir).get().sleepTimerSeconds, 90);
   assert.deepStrictEqual(createSettingsStore(dir).get().wakeWords, DEFAULTS.wakeWords);
 });
+
+test('sanitize: mic selection', () => {
+  assert.deepStrictEqual(
+    [sanitize({}).micDeviceId, sanitize({}).micLabel],
+    ['', '']
+  );
+  const s = sanitize({ micDeviceId: 'abc', micLabel: '  USB Mic  ' });
+  assert.strictEqual(s.micDeviceId, 'abc');
+  assert.strictEqual(s.micLabel, 'USB Mic');
+  // Back to default clears the label.
+  assert.strictEqual(sanitize({ micDeviceId: '' }, s).micLabel, '');
+  // Junk is ignored.
+  assert.strictEqual(sanitize({ micDeviceId: 42 }, s).micDeviceId, 'abc');
+});

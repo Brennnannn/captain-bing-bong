@@ -2,21 +2,21 @@
 
 A system tray / menu bar app built with [Electron](https://www.electronjs.org/).
 
-Click the bell in your tray (menu bar on macOS) to open settings. Right-click for the menu (on Linux, the menu opens on any click).
+Click the Captain's face in your tray (menu bar on macOS) to open settings. Right-click for the menu (on Linux, the menu opens on any click).
 
 ## States
 
 | Tray icon | State | Meaning |
 | --------- | ----- | ------- |
-| hollow bell, slashed | **Off** | Not listening. |
-| solid bell | **Activated** (asleep) | On, but only listening for a wake word. |
-| bell with sound waves | **Awake** | Listening and typing what you say. |
+| empty circle | **Off** | Not listening. |
+| one eye | **Activated** (asleep) | On, but only listening for a wake word. |
+| full face | **Awake** | Listening and typing what you say. |
 
-Activating (hotkey or button) starts **Awake**. After the sleep timer passes with no speech it drops to **Activated**; saying a wake word brings it back to **Awake**. On Windows/Linux the icon is also grey / white / gold.
+Activating (hotkey or button) starts **Awake**. After the sleep timer passes with no speech it drops to **Activated**; saying a wake word brings it back to **Awake**. On Windows/Linux the face sits on a white disc so it shows on dark and light taskbars.
 
 ## Settings
 
-- **Activation hotkey**: toggles on/off from anywhere. Default `Ctrl+Shift+Space` (`⌘⇧Space` on macOS). Click the field and press a new combo; it needs a modifier unless it's an F-key.
+- **Activation hotkey**: toggles on/off from anywhere. Default `Ctrl+Shift+Space` (`⌘⇧Space` on macOS). Click the field and press a new combo; it needs a modifier unless it's an F-key. You can also click the field and press a side mouse button (Mouse 4/5), or a modifier + middle click. Mouse buttons are watched, not blocked, so the click still reaches the app under the cursor: binding Back will also go back in your browser.
 - **Sleep timer**: seconds without speech, while awake, before a wake word is needed again. `0` = never sleep.
 - **Wake words**: words or phrases that wake it. Matching ignores case, accents and punctuation, and only matches whole words.
 - **Activate / Deactivate**: same as the hotkey.
@@ -39,7 +39,7 @@ npm start
 | `npm start`     | Run the app in development                          |
 | `npm run lint`  | Syntax-check the source files                       |
 | `npm test`      | Run unit tests                                      |
-| `npm run icons` | Regenerate the placeholder icons in `assets/`       |
+| `npm run icons` | Rebuild app and tray icons from `assets/source/` (Python + Pillow) |
 | `npm run pack`  | Build an unpacked app into `dist/`                  |
 | `npm run dist`  | Build installers (dmg/zip, nsis, AppImage/deb)      |
 
@@ -51,6 +51,8 @@ src/
   state.js           Off / activated / awake state machine + sleep timer
   settings.js        Settings defaults, validation, persistence
   wake.js            Wake-word matching
+  input-hook.js      Shared system-wide input hook (uiohook)
+  mouse-hotkey.js    Mouse-button hotkeys (globalShortcut only does keys)
   speech/            Whisper + VAD engine, model downloads, streaming, mic capture glue
   capture/           Hidden mic-capture page (getUserMedia + AudioWorklet at 16 kHz)
   preload.js         Safe bridge exposing `window.bingBong` to the UI
@@ -60,8 +62,10 @@ assets/
   tray-<state>Template*.png  macOS menu bar icons (auto-tinted for light/dark)
   tray-<state>*.png          Windows/Linux tray icons
   icon.png           App icon
+  logo.png           Popover logo
+  source/            Original artwork (logo, active, dormant) the icons are built from
 scripts/
-  generate-icons.js  Makes placeholder icons with no dependencies
+  build-icons.py     Builds icon.png, logo.png and the tray icons from assets/source/
 ```
 
 ## Speech recognition

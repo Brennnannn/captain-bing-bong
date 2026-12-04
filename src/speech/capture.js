@@ -14,6 +14,9 @@ class MicCapture extends EventEmitter {
     this.win = null;
     this.ready = null;
     this.wanted = false;
+    this.device = null; // { deviceId, label } to capture from; null = system default
+    this.devices = []; // audio inputs the capture page can see: [{ deviceId, label }]
+    this.notice = null; // e.g. the chosen mic isn't connected, so the default is in use
 
     ipcMain.on('capture:audio', (event, samples) => {
       if (!this.win || event.sender !== this.win.webContents || !this.wanted) return;
@@ -22,9 +25,22 @@ class MicCapture extends EventEmitter {
     });
     ipcMain.on('capture:status', (event, status) => {
       if (!this.win || event.sender !== this.win.webContents) return;
-      if (status.ok) logger.info('mic: capturing', { device: status.label });
+      if (status.ok) logger.info('mic: capturing', { device: status.label, missing: status.missing });
       else logger.error('mic: failed', status.error);
+      const notice = status.ok && status.missing ? `“${status.missing}” isn’t connected, so the system default is in use.` : null;
+      if (notice !== this.notice) {
+        this.notice = notice;
+        this.emit('devices', this.devices);
+      }
       this.emit('status', status);
+    });
+    ipcMain.on('capture:devices', (event, list) => {
+      if (!this.win || event.sender !== this.win.webContents || !Array.isArray(list)) return;
+      this.devices = list
+        .filter((d) => d && typeof d.deviceId === 'string')
+        .map((d) => ({ deviceId: d.deviceId, label: String(d.label || '') }));
+      logger.debug('mic: devices', this.devices.map((d) => d.label || '(no label)'));
+      this.emit('devices', this.devices);
     });
   }
 
@@ -68,12 +84,29 @@ class MicCapture extends EventEmitter {
       }
     }
     await this.ensureWindow();
-    if (this.wanted) this.win.webContents.send('capture:command', 'start');
+    if (this.wanted) this.win.webContents.send('capture:command', { cmd: 'start', device: this.device });
+  }
+
+  /** Choose the mic. Takes effect at once if capturing. */
+  setDevice(device) {
+    const next = device && device.deviceId ? { deviceId: device.deviceId, label: device.label || '' } : null;
+    const key = (d) => (d ? `${d.deviceId}\n${d.label}` : '');
+    const changed = key(next) !== key(this.device);
+    this.device = next;
+    if (!next) this.notice = null;
+    if (changed && this.wanted && this.win) this.win.webContents.send('capture:command', { cmd: 'start', device: this.device });
+  }
+
+  /** Ask the capture page for a fresh device list (arrives as a 'devices' event). */
+  async refreshDevices() {
+    await this.ensureWindow();
+    if (this.win) this.win.webContents.send('capture:command', { cmd: 'list' });
   }
 
   stop() {
     this.wanted = false;
-    if (this.win) this.win.webContents.send('capture:command', 'stop');
+    this.notice = null;
+    if (this.win) this.win.webContents.send('capture:command', { cmd: 'stop' });
   }
 
   destroy() {

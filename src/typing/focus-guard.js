@@ -5,6 +5,7 @@
 // the wrong place. Ported from getitout apps/desktop/src/main/index.ts.
 
 const { logger } = require('./logger');
+const inputHook = require('../input-hook');
 
 // How often to poll the foreground window to catch keybind-driven app
 // switches (Alt+Tab, Cmd+Tab, etc.) that involve no click at all. 250ms is
@@ -20,7 +21,7 @@ let handlers = null;
 
 async function loadDeps() {
   if (!getWindows) getWindows = await import('get-windows');
-  if (!uiohookModule) uiohookModule = require('uiohook-napi');
+  if (!uiohookModule) uiohookModule = inputHook.load();
 }
 
 // Whether the OS-reported foreground window belongs to our own process.
@@ -87,7 +88,7 @@ async function start(onSwitch) {
   };
   uIOhook.on('mousedown', handlers.mousedown);
   uIOhook.on('keydown', handlers.keydown);
-  uIOhook.start();
+  inputHook.acquire();
 
   lastForegroundWindowId = null;
   pollTimer = setInterval(() => void pollForegroundWindow(fire), FOREGROUND_POLL_MS);
@@ -101,7 +102,7 @@ function stop() {
   const { uIOhook } = uiohookModule;
   uIOhook.off('mousedown', handlers.mousedown);
   uIOhook.off('keydown', handlers.keydown);
-  uIOhook.stop();
+  inputHook.release();
   handlers = null;
   if (pollTimer) {
     clearInterval(pollTimer);

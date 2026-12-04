@@ -76,7 +76,7 @@ label { display: block; font-weight: 600; margin-bottom: 6px; }
 .row { display: flex; align-items: center; gap: 8px; }
 .unit { color: var(--muted); }
 
-input, .hotkey {
+input, select, .hotkey {
   font: inherit;
   color: var(--fg);
   background: var(--field);
@@ -84,9 +84,10 @@ input, .hotkey {
   border-radius: 6px;
   padding: 6px 8px;
 }
-input:focus, .hotkey:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+input:focus, select:focus, .hotkey:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 input[type="number"] { width: 90px; }
 input[type="text"] { width: 100%; user-select: text; }
+select { width: 100%; cursor: pointer; text-overflow: ellipsis; }
 
 .hotkey { width: 100%; text-align: left; cursor: pointer; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .hotkey.capturing { outline: 2px solid var(--accent); color: var(--muted); }

@@ -7,6 +7,8 @@ const { logger } = require('./typing/logger');
 const { createSettingsStore } = require('./settings');
 const { StateController, STATES } = require('./state');
 const { SpeechService, modelsDirFor } = require('./speech');
+const inputHook = require('./input-hook');
+const { parseMouseBinding, MouseHotkey } = require('./mouse-hotkey');
 
 // Test hook: feed a WAV file in place of the microphone (Chromium's fake
 // capture device), e.g. CBB_FAKE_MIC=/path/to/speech.wav npm start
@@ -32,6 +34,7 @@ let controller = null;
 let speech = null;
 let hotkeyError = null; // why the current hotkey couldn't be registered, if it couldn't
 let registeredHotkey = null;
+const mouseHotkey = new MouseHotkey(inputHook);
 
 // Only one Captain at a time.
 if (!app.requestSingleInstanceLock()) {
@@ -135,6 +138,8 @@ function positionPopover() {
 }
 
 function showPopover() {
+  // Pick up mics plugged in while we weren't looking.
+  if (speech) speech.mic.refreshDevices().catch(() => {});
   positionPopover();
   popover.show();
   popover.focus();
@@ -150,6 +155,7 @@ function togglePopover() {
 function unregisterHotkey() {
   if (registeredHotkey) globalShortcut.unregister(registeredHotkey);
   registeredHotkey = null;
+  mouseHotkey.unregister();
 }
 
 /** (Re)register the configured hotkey. Records an error if it can't be. */
@@ -158,6 +164,21 @@ function registerHotkey() {
   const accel = settings.get().hotkey;
   hotkeyError = null;
   if (!accel) return;
+  const mouse = parseMouseBinding(accel);
+  if (mouse) {
+    // Mouse buttons: globalShortcut can't do these, so use the input hook.
+    if (mouse.error) hotkeyError = mouse.error;
+    else {
+      try {
+        mouseHotkey.register(mouse, () => controller.toggle());
+      } catch (error) {
+        logger.error('mouse hotkey: input hook failed', error);
+        hotkeyError = 'Couldn’t watch the mouse for that button.';
+      }
+    }
+    if (hotkeyError) logger.warn('hotkey registration failed', { accel, hotkeyError });
+    return;
+  }
   try {
     if (globalShortcut.register(accel, () => controller.toggle())) {
       registeredHotkey = accel;
@@ -211,6 +232,8 @@ function snapshot() {
     stateLabel: STATE_LABELS[controller.state],
     settings: settings.get(),
     hotkeyError,
+    mics: speech.mic.devices,
+    micNotice: speech.mic.notice,
     speech: { ...speech.status, label: speechStatusLabel(speech.status) },
   };
 }
@@ -287,6 +310,9 @@ app.whenReady().then(() => {
     modelsDir: modelsDirFor(app.getPath('userData')),
   });
   speech.on('status', onSpeechStatus);
+  speech.mic.on('devices', broadcast);
+  // Load the device list up front so the picker is filled when first opened.
+  speech.mic.refreshDevices().catch((error) => logger.warn('mic: device list failed', error));
 
   createPopover();
   createTray();
@@ -299,6 +325,7 @@ app.on('window-all-closed', (e) => e.preventDefault());
 let quitting = false;
 app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
+  mouseHotkey.unregister();
   if (typing.isSessionActive()) typing.stopSession();
   if (speech && !quitting) {
     // Free the model cleanly before exiting.

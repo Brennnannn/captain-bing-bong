@@ -13,6 +13,11 @@ const DEFAULTS = Object.freeze({
   // again. 0 = never sleep.
   sleepTimerSeconds: 30,
   wakeWords: ['captain', 'bing bong'],
+  // Microphone to capture from. '' = the system default. The label is kept
+  // too: device ids can change between launches or when a mic is re-plugged,
+  // so it's the fallback match.
+  micDeviceId: '',
+  micLabel: '',
 });
 
 const MAX_SLEEP_SECONDS = 24 * 60 * 60;
@@ -26,6 +31,10 @@ function sanitize(input, base = DEFAULTS) {
 
   const secs = Number(input.sleepTimerSeconds);
   if (Number.isFinite(secs)) out.sleepTimerSeconds = Math.min(MAX_SLEEP_SECONDS, Math.max(0, Math.round(secs)));
+
+  if (typeof input.micDeviceId === 'string') out.micDeviceId = input.micDeviceId.slice(0, 200);
+  if (typeof input.micLabel === 'string') out.micLabel = input.micLabel.trim().slice(0, 200);
+  if (!out.micDeviceId) out.micLabel = '';
 
   if (Array.isArray(input.wakeWords)) {
     const seen = new Set();
