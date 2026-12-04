@@ -2,30 +2,59 @@
   "name": "captain-bing-bong",
   "productName": "Captain Bing Bong",
   "version": "0.1.0",
-  "description": "Captain Bing Bong — a system tray / menu bar app built with Electron.",
+  "description": "Captain Bing Bong \u2014 a system tray / menu bar app built with Electron.",
   "main": "src/main.js",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
     "icons": "node scripts/generate-icons.js",
-    "lint": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/renderer.js",
+    "lint": "node -e \"for (const f of require('fs').globSync('src/**/*.js')) require('child_process').execFileSync(process.execPath, ['--check', f], {stdio: 'inherit'})\"",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "test": "node --test",
+    "postinstall": "electron-builder install-app-deps"
   },
   "devDependencies": {
     "electron": "^39.0.0",
     "electron-builder": "^26.0.0"
   },
   "build": {
-    "appId": "com.captainbingbong.app",
+    "appId": "com.cbb.app",
     "productName": "Captain Bing Bong",
-    "files": ["src/**/*", "assets/**/*", "package.json"],
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
     "mac": {
       "category": "public.app-category.utilities",
-      "target": ["dmg", "zip"],
-      "extendInfo": { "LSUIElement": true }
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSMicrophoneUsageDescription": "Captain Bing Bong listens to your microphone to transcribe speech locally."
+      }
     },
-    "win": { "target": ["nsis"] },
-    "linux": { "target": ["AppImage", "deb"], "category": "Utility" }
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility"
+    }
+  },
+  "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.6",
+    "electron-log": "^5.4.4",
+    "get-windows": "^9.3.0",
+    "koffi": "^2.16.4",
+    "uiohook-napi": "^1.5.5"
   }
 }

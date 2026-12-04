@@ -2,6 +2,7 @@
 
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen } = require('electron');
 const path = require('node:path');
+const typing = require('./typing');
 
 const isMac = process.platform === 'darwin';
 const ASSETS = path.join(__dirname, '..', 'assets');
@@ -89,6 +90,9 @@ function buildContextMenu() {
   return Menu.buildFromTemplate([
     { label: 'Open Captain Bing Bong', click: togglePopover },
     { type: 'separator' },
+    // Temporary: exercises the typing pipeline until speech input exists.
+    { label: 'Type Test Phrase in 3s', click: typeTestPhrase },
+    { type: 'separator' },
     {
       label: 'Launch at Login',
       type: 'checkbox',
@@ -99,6 +103,23 @@ function buildContextMenu() {
     { type: 'separator' },
     { label: 'Quit', accelerator: isMac ? 'Command+Q' : 'Ctrl+Q', click: () => app.quit() },
   ]);
+}
+
+// Gives you 3 seconds to click into a text field, then types a phrase,
+// revises its last word via a diff, and ends the session.
+async function typeTestPhrase() {
+  if (typing.isSessionActive()) return;
+  popover.hide();
+  await typing.startSession();
+  await new Promise((r) => setTimeout(r, 3000));
+  let sent = '';
+  for (const next of ['Ahoy from Captain', 'Ahoy from Captain Bing Bang', 'Ahoy from Captain Bing Bong!']) {
+    const { truncate, append } = typing.diffTranscript(sent, next);
+    await typing.queueEdit(truncate, append);
+    sent = next;
+  }
+  await typing.drain();
+  typing.stopSession();
 }
 
 function createTray() {
@@ -136,3 +157,7 @@ app.whenReady().then(() => {
 
 // Keep running in the tray when all windows are closed.
 app.on('window-all-closed', (e) => e.preventDefault());
+
+app.on('will-quit', () => {
+  if (typing.isSessionActive()) typing.stopSession();
+});
