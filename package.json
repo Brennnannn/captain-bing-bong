@@ -2,15 +2,19 @@
   "name": "captain-bing-bong",
   "productName": "Captain Bing Bong",
   "version": "0.1.0",
-  "description": "Captain Bing Bong \u2014 a system tray / menu bar app built with Electron.",
+  "description": "Captain Bing Bong — a system tray / menu bar app built with Electron.",
   "main": "src/main.js",
   "license": "MIT",
+  "author": "Brennnannn",
+  "repository": "github:Brennnannn/Captain-Bing-Bong",
   "scripts": {
     "start": "electron .",
     "icons": "python scripts/build-icons.py",
     "lint": "node -e \"for (const f of require('fs').globSync('src/**/*.js')) require('child_process').execFileSync(process.execPath, ['--check', f], {stdio: 'inherit'})\"",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder",
+    "dist": "electron-builder --publish never",
+    "release": "electron-builder --publish always",
+    "sandbox-test": "node scripts/run-sandbox.js",
     "test": "node --test",
     "postinstall": "electron-builder install-app-deps"
   },
@@ -21,6 +25,7 @@
   "build": {
     "appId": "com.cbb.app",
     "productName": "Captain Bing Bong",
+    "icon": "assets/icon.png",
     "files": [
       "src/**/*",
       "assets/**/*",
@@ -46,6 +51,19 @@
         "nsis"
       ]
     },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Captain-Bing-Bong-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Brennnannn",
+        "repo": "Captain-Bing-Bong",
+        "releaseType": "release"
+      }
+    ],
     "linux": {
       "target": [
         "AppImage",
@@ -63,6 +81,7 @@
     "@fugood/whisper.node": "1.2.0-rc.3",
     "@nut-tree-fork/nut-js": "^4.2.6",
     "electron-log": "^5.4.4",
+    "electron-updater": "^6.8.11",
     "get-windows": "^9.3.0",
     "koffi": "^2.16.4",
     "uiohook-napi": "^1.5.5"

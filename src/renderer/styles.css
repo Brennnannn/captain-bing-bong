@@ -107,6 +107,24 @@ select { width: 100%; cursor: pointer; text-overflow: ellipsis; }
 }
 .chips button:hover { color: var(--fg); background: var(--border); }
 
+.welcome {
+  padding: 10px 16px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.welcome p { margin: 0; }
+.welcome p + p { margin-top: 4px; }
+.kbd {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--field);
+  white-space: nowrap;
+}
+
 .speech-status {
   padding: 8px 16px;
   font-size: 12px;

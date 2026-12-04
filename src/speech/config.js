@@ -1,6 +1,6 @@
 'use strict';
 
-// Model files are downloaded on first activation into <userData>/models and
+// Model files are downloaded when the app first opens into <userData>/models and
 // verified against these SHA-256 hashes (from Hugging Face's LFS metadata).
 const MODELS = Object.freeze({
   whisper: {

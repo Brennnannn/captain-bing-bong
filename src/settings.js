@@ -11,8 +11,8 @@ const DEFAULTS = Object.freeze({
   hotkey: 'CommandOrControl+Shift+Space',
   // Seconds without speech, while awake, before a wake word is required
   // again. 0 = never sleep.
-  sleepTimerSeconds: 30,
-  wakeWords: ['captain', 'bing bong'],
+  sleepTimerSeconds: 60,
+  wakeWords: ['captain', 'cap', 'bing bong'],
   // Microphone to capture from. '' = the system default. The label is kept
   // too: device ids can change between launches or when a mic is re-plugged,
   // so it's the fallback match.
@@ -50,6 +50,7 @@ function sanitize(input, base = DEFAULTS) {
 function createSettingsStore(dir) {
   const file = path.join(dir, 'settings.json');
   let current = { ...DEFAULTS };
+  const isNew = !fs.existsSync(file); // first launch on this machine/user
   try {
     current = sanitize(JSON.parse(fs.readFileSync(file, 'utf8')));
   } catch {
@@ -57,6 +58,7 @@ function createSettingsStore(dir) {
   }
 
   return {
+    isNew,
     get: () => ({ ...current, wakeWords: [...current.wakeWords] }),
     /** Merge a partial update, persist, and return the new settings. */
     update(partial) {

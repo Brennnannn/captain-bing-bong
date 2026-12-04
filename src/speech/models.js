@@ -89,4 +89,14 @@ async function ensureModel(spec, dir, { fetch: fetchImpl, onProgress = () => {},
   return file;
 }
 
-module.exports = { ensureModel };
+/** Whether `spec` is already downloaded (cheap: size check only, like ensureModel's hot path). */
+function hasModel(spec, dir) {
+  const file = path.join(dir, spec.file);
+  try {
+    return fs.statSync(file).size === spec.size;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { ensureModel, hasModel };

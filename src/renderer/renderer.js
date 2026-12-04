@@ -226,6 +226,8 @@ function render(next) {
   $('toggle').classList.toggle('danger', snap.state !== 'off');
   if (document.activeElement !== $('sleep')) $('sleep').value = snap.settings.sleepTimerSeconds;
   renderSpeech(snap.speech);
+  $('welcome').hidden = !snap.firstRun;
+  $('welcomeHotkey').textContent = formatAccelerator(snap.settings.hotkey);
   renderHotkey();
   renderMic();
   renderWakeWords();

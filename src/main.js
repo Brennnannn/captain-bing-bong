@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, globalShortcut } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, globalShortcut, Notification } = require('electron');
 const path = require('node:path');
 const typing = require('./typing');
 const { logger } = require('./typing/logger');
@@ -18,6 +18,10 @@ if (process.env.CBB_FAKE_MIC) {
   app.commandLine.appendSwitch('use-file-for-fake-audio-capture', process.env.CBB_FAKE_MIC);
 }
 
+// Test hook: run as a fresh install with its own settings/models folder,
+// e.g. CBB_USER_DATA=/path/to/empty-folder npm start
+if (process.env.CBB_USER_DATA) app.setPath('userData', process.env.CBB_USER_DATA);
+
 const isMac = process.platform === 'darwin';
 const ASSETS = path.join(__dirname, '..', 'assets');
 
@@ -34,6 +38,7 @@ let controller = null;
 let speech = null;
 let hotkeyError = null; // why the current hotkey couldn't be registered, if it couldn't
 let registeredHotkey = null;
+let firstRun = false; // first launch: show a welcome in the popover until first activation
 const mouseHotkey = new MouseHotkey(inputHook);
 
 // Only one Captain at a time.
@@ -191,6 +196,30 @@ function registerHotkey() {
   if (hotkeyError) logger.warn('hotkey registration failed', { accel, hotkeyError });
 }
 
+/** The hotkey as people would write it, for messages. */
+function hotkeyLabel() {
+  const accel = settings.get().hotkey;
+  if (!accel) return 'the hotkey';
+  return accel
+    .split('+')
+    .map((p) => ({ CommandOrControl: isMac ? 'Cmd' : 'Ctrl', Super: 'Win', Mouse3: 'middle click', Mouse4: 'Mouse 4', Mouse5: 'Mouse 5' })[p] || p)
+    .join('+');
+}
+
+// ---- Updates --------------------------------------------------------------------
+
+// Packaged builds check GitHub Releases on launch and every few hours. A
+// new version downloads in the background, Windows shows a notification,
+// and it installs the next time the app quits.
+function startAutoUpdates() {
+  if (!app.isPackaged) return;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.logger = logger;
+  const check = () => autoUpdater.checkForUpdatesAndNotify().catch((error) => logger.warn('update check failed', String(error)));
+  check();
+  setInterval(check, 6 * 60 * 60 * 1000).unref();
+}
+
 // ---- Tray menu ------------------------------------------------------------------
 
 function buildContextMenu() {
@@ -232,6 +261,7 @@ function snapshot() {
     stateLabel: STATE_LABELS[controller.state],
     settings: settings.get(),
     hotkeyError,
+    firstRun,
     mics: speech.mic.devices,
     micNotice: speech.mic.notice,
     speech: { ...speech.status, label: speechStatusLabel(speech.status) },
@@ -244,6 +274,7 @@ function broadcast() {
 
 function onStateChange(state, prev) {
   logger.info('state change', { from: prev, to: state });
+  if (state !== STATES.OFF) firstRun = false;
   refreshTray();
   broadcast();
   // Mic, model and typing follow the state (typing only while awake).
@@ -300,8 +331,12 @@ app.on('second-instance', () => {
 app.whenReady().then(() => {
   // Tray-only: no Dock icon on macOS.
   if (isMac && app.dock) app.dock.hide();
+  // Notifications on Windows are attributed to this id (matches build.appId).
+  if (process.platform === 'win32') app.setAppUserModelId('com.cbb.app');
 
   settings = createSettingsStore(app.getPath('userData'));
+  firstRun = settings.isNew;
+  if (firstRun) settings.update({}); // write the file, so the next launch isn't a first run
   controller = new StateController({ getSettings: () => settings.get() });
   controller.on('change', onStateChange);
   speech = new SpeechService({
@@ -317,6 +352,22 @@ app.whenReady().then(() => {
   createPopover();
   createTray();
   registerHotkey();
+
+  // First launch: open the popover so people see the app and the download.
+  // A short delay lets the tray icon get its on-screen position first.
+  if (firstRun) popover.webContents.once('did-finish-load', () => setTimeout(showPopover, 300));
+
+  // Download the speech model now, not on first activation.
+  speech.on('downloaded', () => {
+    if (!Notification.isSupported() || controller.isOn) return;
+    new Notification({
+      title: 'Captain Bing Bong is ready',
+      body: `Press ${hotkeyLabel()} or click Activate to start talking.`,
+      icon: path.join(ASSETS, 'icon.png'),
+    }).show();
+  });
+  speech.prefetch();
+  startAutoUpdates();
 });
 
 // Keep running in the tray when all windows are closed.

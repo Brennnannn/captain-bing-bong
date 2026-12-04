@@ -11,7 +11,7 @@ const { EventEmitter } = require('node:events');
 const { logger } = require('../typing/logger');
 const typing = require('../typing');
 const { MODELS } = require('./config');
-const { ensureModel } = require('./models');
+const { ensureModel, hasModel } = require('./models');
 const { createEngine } = require('./engine');
 const { Streamer } = require('./streamer');
 const { MicCapture } = require('./capture');
@@ -29,6 +29,7 @@ class SpeechService extends EventEmitter {
     this.mic.setDevice(this.micFromSettings());
     this.status = { phase: 'idle' };
     this.syncing = Promise.resolve();
+    this.downloading = null; // shared by prefetch() and load()
 
     this.mic.on('audio', (chunk) => this.streamer && this.streamer.pushAudio(chunk));
     this.mic.on('status', (s) => {
@@ -90,16 +91,51 @@ class SpeechService extends EventEmitter {
     await this.mic.start();
   }
 
-  async load() {
-    const files = {};
-    for (const [key, spec] of Object.entries(MODELS)) {
-      files[key] = await ensureModel(spec, this.modelsDir, {
-        onProgress: (received, total) => {
-          if (key !== 'whisper') return; // the VAD model is under 1 MB
-          this.setStatus({ phase: 'downloading', received, total, name: spec.name });
-        },
+  /** Download any missing models. Concurrent callers share one download. Resolves to file paths by key. */
+  ensureModels() {
+    if (!this.downloading) {
+      this.downloading = (async () => {
+        const files = {};
+        for (const [key, spec] of Object.entries(MODELS)) {
+          files[key] = await ensureModel(spec, this.modelsDir, {
+            onProgress: (received, total) => {
+              if (key !== 'whisper') return; // the VAD model is under 1 MB
+              this.setStatus({ phase: 'downloading', received, total, name: spec.name });
+            },
+          });
+        }
+        return files;
+      })().finally(() => {
+        this.downloading = null;
       });
     }
+    return this.downloading;
+  }
+
+  /**
+   * Fetch the models in the background as soon as the app opens, so they're
+   * ready by the first activation. Emits 'downloaded' if anything was fetched.
+   */
+  async prefetch() {
+    if (Object.values(MODELS).every((spec) => hasModel(spec, this.modelsDir))) return;
+    logger.info('speech: downloading models in the background');
+    try {
+      await this.ensureModels();
+      logger.info('speech: models downloaded');
+      // If the user activated meanwhile, load() has taken over the status.
+      if (this.controller.state === STATES.OFF) this.setStatus({ phase: 'idle' });
+      this.emit('downloaded');
+    } catch (error) {
+      logger.error('speech: background download failed', error);
+      // Activating retries (and resumes) the download.
+      if (this.controller.state === STATES.OFF) {
+        this.setStatus({ phase: 'error', message: `Couldn’t download the speech model: ${error.message}. Activate to try again.` });
+      }
+    }
+  }
+
+  async load() {
+    const files = await this.ensureModels();
     this.setStatus({ phase: 'loading', name: MODELS.whisper.name });
     this.engine = await createEngine({ whisperPath: files.whisper, vadPath: files.vad });
     this.streamer = new Streamer({ engine: this.engine });
