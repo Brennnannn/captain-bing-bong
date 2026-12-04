@@ -131,6 +131,16 @@ $('wakeInput').addEventListener('keydown', async (e) => {
 $('toggle').addEventListener('click', async () => render(await api.toggle()));
 $('quit').addEventListener('click', () => api.quit());
 
+function renderSpeech(status) {
+  const box = $('speechStatus');
+  box.hidden = !status.label;
+  box.classList.toggle('error', status.phase === 'error');
+  $('speechLabel').textContent = status.label;
+  const bar = $('speechProgress');
+  bar.hidden = status.phase !== 'downloading';
+  if (!bar.hidden) bar.value = status.received / status.total;
+}
+
 function render(next) {
   snap = next;
   document.body.dataset.state = snap.state;
@@ -138,6 +148,7 @@ function render(next) {
   $('toggle').textContent = snap.state === 'off' ? 'Activate' : 'Deactivate';
   $('toggle').classList.toggle('danger', snap.state !== 'off');
   if (document.activeElement !== $('sleep')) $('sleep').value = snap.settings.sleepTimerSeconds;
+  renderSpeech(snap.speech);
   renderHotkey();
   renderWakeWords();
 }

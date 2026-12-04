@@ -6,6 +6,15 @@ const typing = require('./typing');
 const { logger } = require('./typing/logger');
 const { createSettingsStore } = require('./settings');
 const { StateController, STATES } = require('./state');
+const { SpeechService, modelsDirFor } = require('./speech');
+
+// Test hook: feed a WAV file in place of the microphone (Chromium's fake
+// capture device), e.g. CBB_FAKE_MIC=/path/to/speech.wav npm start
+if (process.env.CBB_FAKE_MIC) {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+  app.commandLine.appendSwitch('use-file-for-fake-audio-capture', process.env.CBB_FAKE_MIC);
+}
 
 const isMac = process.platform === 'darwin';
 const ASSETS = path.join(__dirname, '..', 'assets');
@@ -20,6 +29,7 @@ let tray = null;
 let popover = null;
 let settings = null;
 let controller = null;
+let speech = null;
 let hotkeyError = null; // why the current hotkey couldn't be registered, if it couldn't
 let registeredHotkey = null;
 
@@ -44,10 +54,26 @@ function trayIcon(state) {
   return iconCache.get(state);
 }
 
+function speechStatusLabel(status) {
+  switch (status.phase) {
+    case 'downloading': {
+      const mb = (n) => Math.round(n / 1e6);
+      return `Downloading speech model… ${Math.floor((100 * status.received) / status.total)}% (${mb(status.received)} / ${mb(status.total)} MB)`;
+    }
+    case 'loading':
+      return 'Loading speech model…';
+    case 'error':
+      return status.message;
+    default:
+      return '';
+  }
+}
+
 function refreshTray() {
   if (!tray) return;
   tray.setImage(trayIcon(controller.state));
-  tray.setToolTip(`Captain Bing Bong — ${STATE_LABELS[controller.state]}`);
+  const detail = speech && speechStatusLabel(speech.status);
+  tray.setToolTip(`Captain Bing Bong — ${detail || STATE_LABELS[controller.state]}`);
   if (process.platform === 'linux') tray.setContextMenu(buildContextMenu());
 }
 
@@ -160,9 +186,7 @@ function buildContextMenu() {
       enabled: process.platform !== 'linux',
       click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
     },
-    // Temporary: exercises the typing pipeline until speech input exists.
-    { label: 'Debug: Type Test Phrase in 3s', enabled: !on, click: typeTestPhrase },
-    { type: 'separator' },
+      { type: 'separator' },
     { label: 'Quit', accelerator: isMac ? 'Command+Q' : 'Ctrl+Q', click: () => app.quit() },
   ]);
 }
@@ -179,23 +203,6 @@ function createTray() {
   refreshTray();
 }
 
-// Gives you 3 seconds to click into a text field, then types a phrase,
-// revises its last word via a diff, and ends the session.
-async function typeTestPhrase() {
-  if (typing.isSessionActive()) return;
-  popover.hide();
-  await typing.startSession();
-  await new Promise((r) => setTimeout(r, 3000));
-  let sent = '';
-  for (const next of ['Ahoy from Captain', 'Ahoy from Captain Bing Bang', 'Ahoy from Captain Bing Bong!']) {
-    const { truncate, append } = typing.diffTranscript(sent, next);
-    await typing.queueEdit(truncate, append);
-    sent = next;
-  }
-  await typing.drain();
-  typing.stopSession();
-}
-
 // ---- State changes ------------------------------------------------------------
 
 function snapshot() {
@@ -204,6 +211,7 @@ function snapshot() {
     stateLabel: STATE_LABELS[controller.state],
     settings: settings.get(),
     hotkeyError,
+    speech: { ...speech.status, label: speechStatusLabel(speech.status) },
   };
 }
 
@@ -211,16 +219,28 @@ function broadcast() {
   if (popover && !popover.isDestroyed()) popover.webContents.send('app:update', snapshot());
 }
 
-async function onStateChange(state, prev) {
+function onStateChange(state, prev) {
   logger.info('state change', { from: prev, to: state });
   refreshTray();
   broadcast();
-  // Only type while awake. (Speech engine start/stop will hook in here too.)
-  try {
-    if (state === STATES.AWAKE && !typing.isSessionActive()) await typing.startSession();
-    else if (state !== STATES.AWAKE && typing.isSessionActive()) typing.stopSession();
-  } catch (error) {
-    logger.error('failed to switch typing session', error);
+  // Mic, model and typing follow the state (typing only while awake).
+  speech.sync();
+}
+
+// Download progress fires very often; keep UI updates to a few per second.
+let statusTimer = null;
+function onSpeechStatus(status) {
+  if (status.phase !== 'downloading') {
+    clearTimeout(statusTimer);
+    statusTimer = null;
+    refreshTray();
+    broadcast();
+  } else if (!statusTimer) {
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      refreshTray();
+      broadcast();
+    }, 250);
   }
 }
 
@@ -237,6 +257,7 @@ ipcMain.handle('settings:update', (_event, partial) => {
   // even if the user re-recorded the same one.
   if (partial && typeof partial === 'object' && 'hotkey' in partial) registerHotkey();
   controller.settingsChanged();
+  speech.settingsChanged();
   broadcast();
   return snapshot();
 });
@@ -260,6 +281,12 @@ app.whenReady().then(() => {
   settings = createSettingsStore(app.getPath('userData'));
   controller = new StateController({ getSettings: () => settings.get() });
   controller.on('change', onStateChange);
+  speech = new SpeechService({
+    controller,
+    getSettings: () => settings.get(),
+    modelsDir: modelsDirFor(app.getPath('userData')),
+  });
+  speech.on('status', onSpeechStatus);
 
   createPopover();
   createTray();
@@ -269,7 +296,14 @@ app.whenReady().then(() => {
 // Keep running in the tray when all windows are closed.
 app.on('window-all-closed', (e) => e.preventDefault());
 
-app.on('will-quit', () => {
+let quitting = false;
+app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
   if (typing.isSessionActive()) typing.stopSession();
+  if (speech && !quitting) {
+    // Free the model cleanly before exiting.
+    quitting = true;
+    e.preventDefault();
+    speech.shutdown().finally(() => app.quit());
+  }
 });

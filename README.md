@@ -23,7 +23,7 @@ Activating (hotkey or button) starts **Awake**. After the sleep timer passes wit
 
 Settings save as you change them, to `settings.json` in the app's user-data folder.
 
-Goal: local speech-to-text that types straight into whatever app you're focused on. The text-output side is in place (`src/typing/`); speech input (Whisper) comes next.
+Local speech-to-text that types straight into whatever app you're focused on. Speech never leaves your machine: it runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (large-v3-turbo, q5_0) on-device, streaming text in as you talk.
 
 ## Getting started
 
@@ -51,6 +51,8 @@ src/
   state.js           Off / activated / awake state machine + sleep timer
   settings.js        Settings defaults, validation, persistence
   wake.js            Wake-word matching
+  speech/            Whisper + VAD engine, model downloads, streaming, mic capture glue
+  capture/           Hidden mic-capture page (getUserMedia + AudioWorklet at 16 kHz)
   preload.js         Safe bridge exposing `window.bingBong` to the UI
   renderer/          Popover UI (HTML/CSS/JS)
   typing/            Types text into the focused app (see below)
@@ -60,6 +62,29 @@ assets/
   icon.png           App icon
 scripts/
   generate-icons.js  Makes placeholder icons with no dependencies
+```
+
+## Speech recognition
+
+- **Engine:** whisper.cpp via [`@fugood/whisper.node`](https://github.com/mybigday/whisper.node), with prebuilt binaries per platform. macOS uses Metal; Windows/Linux try Vulkan and fall back to CPU.
+- **Models:** downloaded on first activation into the app's user-data folder (`models/`), checked against SHA-256, and resumed if interrupted. Nothing model-related is in the repo.
+  - `ggml-large-v3-turbo-q5_0.bin` (574 MB) from [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp)
+  - `ggml-silero-v6.2.0.bin` (0.9 MB) VAD from [ggml-org/whisper-vad](https://huggingface.co/ggml-org/whisper-vad)
+- **Streaming** (`src/speech/streamer.js`), modeled on whisper.cpp's `stream` example:
+  1. The mic is captured at 16 kHz in a hidden window (`src/capture/`).
+  2. Silero VAD splits audio into utterances (speech bounded by ~600 ms of silence).
+  3. While you talk, the current utterance is re-transcribed back-to-back as fast as the hardware allows. Each new hypothesis is diffed against what's already typed, so only the changed tail is retyped.
+  4. When you pause, the utterance gets a final pass and is committed. Utterances over 12 s are split at the quietest recent moment.
+- **Asleep:** only the first few seconds of each utterance are transcribed, to check for a wake word. Nothing is typed, but focus is still tracked so spacing is right after you wake.
+- **Off:** the mic is released and the model unloaded.
+- **Focus changes:** clicking or switching apps mid-sentence drops the in-progress utterance, so text never lands in the wrong place.
+
+Speed depends on hardware. On a GPU or Apple Silicon, text shows up within a fraction of a second of speaking; on a slow CPU it arrives in bigger, later chunks.
+
+To test without a microphone, feed a WAV file through Chromium's fake capture device:
+
+```bash
+CBB_FAKE_MIC=/path/to/speech.wav npm start
 ```
 
 ## Typing into other apps
@@ -87,7 +112,7 @@ typing.queueEdit(truncate, append, isFinal);
 typing.stopSession();
 ```
 
-Typing only runs while **Awake**. The tray menu has a temporary **Debug: Type Test Phrase in 3s** item (enabled while Off): pick it, click into any text field, and it types a phrase, then revises its last word.
+Text is only typed while **Awake**.
 
 ## Notes
 

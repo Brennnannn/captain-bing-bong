@@ -24,7 +24,10 @@
     "files": [
       "src/**/*",
       "assets/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/@fugood/node-whisper-*-cuda/**",
+      "!node_modules/@fugood/node-whisper-wasm/**",
+      "!node_modules/@fugood/whisper.node/src/**"
     ],
     "mac": {
       "category": "public.app-category.utilities",
@@ -34,7 +37,7 @@
       ],
       "extendInfo": {
         "LSUIElement": true,
-        "NSMicrophoneUsageDescription": "Captain Bing Bong listens to your microphone to transcribe speech locally."
+        "NSMicrophoneUsageDescription": "Captain Bing Bong listens to your microphone to transcribe speech locally, on this device."
       }
     },
     "win": {
@@ -48,9 +51,15 @@
         "deb"
       ],
       "category": "Utility"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/@fugood/node-whisper-*/**",
+      "node_modules/koffi/**",
+      "node_modules/uiohook-napi/**"
+    ]
   },
   "dependencies": {
+    "@fugood/whisper.node": "1.2.0-rc.3",
     "@nut-tree-fork/nut-js": "^4.2.6",
     "electron-log": "^5.4.4",
     "get-windows": "^9.3.0",
