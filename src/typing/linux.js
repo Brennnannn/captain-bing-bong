@@ -77,11 +77,11 @@ function chunks(text, size) {
 
 const commands = {
   xdotool: {
-    backspace: (n) => ['xdotool', ['key', '--clearmodifiers', '--delay', '0', '--repeat', String(n), 'BackSpace']],
+    key: (name, n) => ['xdotool', ['key', '--clearmodifiers', '--delay', '0', '--repeat', String(n), name]],
     type: (text) => ['xdotool', ['type', '--clearmodifiers', '--delay', XDOTOOL_KEY_DELAY_MS, '--', text]],
   },
   wtype: {
-    backspace: (n) => ['wtype', Array.from({ length: n }, () => ['-k', 'BackSpace']).flat()],
+    key: (name, n) => ['wtype', Array.from({ length: n }, () => ['-k', name]).flat()],
     type: (text) => ['wtype', ['--', text]],
   },
 };
@@ -90,20 +90,27 @@ const commands = {
  * @param {number} backspaces
  * @param {string} insert
  * @param {() => boolean} shouldAbort
+ * @param {number} [keep=0]  characters to step over with Left/Right (see diffTranscript)
  */
-async function playEditLinux(backspaces, insert, shouldAbort) {
+async function playEditLinux(backspaces, insert, shouldAbort, keep = 0) {
   const which = pickBackend();
-  if (which === 'nut') return playEditFallback(backspaces, insert, shouldAbort);
+  if (which === 'nut') return playEditFallback(backspaces, insert, shouldAbort, keep);
 
   const cmd = commands[which];
+  // Aborts send nothing more: focus has already moved to another window.
+  if (keep > 0) {
+    if (shouldAbort()) return { aborted: true, playedBackspaces: 0 };
+    await run(...cmd.key('Left', keep));
+  }
   if (backspaces > 0) {
     if (shouldAbort()) return { aborted: true, playedBackspaces: 0 };
-    await run(...cmd.backspace(backspaces));
+    await run(...cmd.key('BackSpace', backspaces));
   }
   for (const piece of chunks(insert, INSERT_CHUNK_CHARS)) {
     if (shouldAbort()) return { aborted: true, playedBackspaces: backspaces };
     await run(...cmd.type(piece));
   }
+  if (keep > 0) await run(...cmd.key('Right', keep));
   return { aborted: false, playedBackspaces: backspaces };
 }
 

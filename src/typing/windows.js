@@ -65,12 +65,16 @@ const KEYEVENTF_KEYUP = 0x0002;
 // keyboard-layout-aware VK+shift mapping — Windows synthesizes the
 // equivalent WM_CHAR itself.
 const KEYEVENTF_UNICODE = 0x0004;
+const KEYEVENTF_EXTENDEDKEY = 0x0001;
 const VK_BACK = 0x08;
+const VK_LEFT = 0x25;
+const VK_RIGHT = 0x27;
 
-function backspaceEvent(keyUp) {
+function keyEvent(vk, keyUp, extended = false) {
+  const flags = (keyUp ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
   return {
     type: INPUT_KEYBOARD,
-    u: { ki: { wVk: VK_BACK, wScan: 0, dwFlags: keyUp ? KEYEVENTF_KEYUP : 0, time: 0, dwExtraInfo: 0 } },
+    u: { ki: { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
   };
 }
 
@@ -113,31 +117,44 @@ const BACKSPACE_CHUNK_DELAY_MS = 40;
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function backspaceChunkEvents(count) {
+// Arrow keys are real virtual keys too, so they batch like backspaces. They
+// live on the extended-key cluster; without the flag some apps read them as
+// numpad 4/6.
+function keyRunEvents(vk, count, extended = false) {
   const events = [];
   for (let i = 0; i < count; i++) {
-    events.push(backspaceEvent(false), backspaceEvent(true));
+    events.push(keyEvent(vk, false, extended), keyEvent(vk, true, extended));
   }
   return events;
 }
 
 /**
- * Plays an edit: `backspaces` deletions, then types `insert`.
- * Backspaces go out as one batched chunk (abort checked once, up front);
- * each inserted character goes out as its own paced down/up pair, with
- * shouldAbort checked before every character so a focus change can
- * interrupt playback.
+ * Plays an edit: `keep` Left presses, `backspaces` deletions, types
+ * `insert`, then `keep` Right presses back to the end. Arrow and backspace
+ * runs go out as batched chunks; each inserted character goes out as its
+ * own paced down/up pair, with shouldAbort checked before every character
+ * so a focus change can interrupt playback.
  *
  * @param {number} backspaces
  * @param {string} insert
  * @param {() => boolean} shouldAbort
+ * @param {number} [keep=0]
  */
-async function playEditWindows(backspaces, insert, shouldAbort) {
+async function playEditWindows(backspaces, insert, shouldAbort, keep = 0) {
   const { sendEvents } = load();
 
+  if (keep > 0) {
+    if (shouldAbort()) return;
+    sendEvents(keyRunEvents(VK_LEFT, keep, true));
+    await delay(BACKSPACE_CHUNK_DELAY_MS);
+  }
+
+  // An abort means focus already moved to another window, so bail without
+  // sending anything more — Right presses would land in the new window. The
+  // focus change starts a fresh segment, so the old caret position is moot.
   if (backspaces > 0) {
     if (shouldAbort()) return;
-    sendEvents(backspaceChunkEvents(backspaces));
+    sendEvents(keyRunEvents(VK_BACK, backspaces));
     await delay(BACKSPACE_CHUNK_DELAY_MS);
   }
 
@@ -154,6 +171,11 @@ async function playEditWindows(backspaces, insert, shouldAbort) {
     await delay(UNICODE_EVENT_DELAY_MS);
     sendEvents([unicodeEvent(codeUnit, true)]);
     await delay(UNICODE_EVENT_DELAY_MS);
+  }
+
+  if (keep > 0) {
+    sendEvents(keyRunEvents(VK_RIGHT, keep, true));
+    await delay(BACKSPACE_CHUNK_DELAY_MS);
   }
 }
 

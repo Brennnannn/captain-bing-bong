@@ -65,6 +65,12 @@ async function createEngine({ whisperPath, vadPath }) {
         temperature: 0,
         temperatureInc: 0, // no slow fallback re-decodes
         singleSegment: true,
+        // Tunings from whisper.cpp's stream mode: never emit [MUSIC] / ♪ /
+        // (silence) style tokens or a blank first token, and treat decodes the
+        // model finds unlikely as silence rather than hallucinated text.
+        suppressNst: true,
+        suppressBlank: true,
+        noSpeechThold: 0.6,
         maxTokens: Math.ceil(seconds * 6) + 16, // bounds decoder loops
         audioCtx: audioCtxFor(audio.length),
         prompt,

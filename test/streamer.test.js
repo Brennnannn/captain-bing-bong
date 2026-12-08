@@ -3,13 +3,14 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { Streamer } = require('../src/speech/streamer');
 const { cleanTranscript, trimRepeats } = require('../src/speech/text');
+const { applyEdit } = require('../src/typing/diff');
 
 const SR = 16000;
 const HOP = 512;
 
 // Fake engine: VAD says "speech" for loud hops; transcription returns one
 // word per 0.5 s of loud audio ("w1 w2 …"), optionally slowed down.
-function fakeEngine({ delayMs = 0 } = {}) {
+function fakeEngine({ delayMs = 0, say = null } = {}) {
   let carry = new Float32Array(0);
   const calls = [];
   return {
@@ -31,6 +32,7 @@ function fakeEngine({ delayMs = 0 } = {}) {
     async transcribe(audio, opts) {
       calls.push({ seconds: audio.length / SR, opts });
       if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      if (say) return say;
       let loud = 0;
       for (let i = 0; i < audio.length; i++) if (Math.abs(audio[i]) > 0.1) loud++;
       const n = Math.floor(loud / (SR / 2));
@@ -50,7 +52,7 @@ async function feed(s, audio, chunkSec = 0.1) {
 
 function typedText(edits) {
   let t = '';
-  for (const { truncate, append } of edits) t = t.slice(0, t.length - truncate) + append;
+  for (const e of edits) t = applyEdit(t, e);
   return t;
 }
 
@@ -166,12 +168,19 @@ test('off stops everything', async () => {
 test('transcript cleanup', () => {
   assert.strictEqual(cleanTranscript(' [BLANK_AUDIO] '), '');
   assert.strictEqual(cleanTranscript(' Hello (music) there. '), 'Hello there.');
+  assert.strictEqual(cleanTranscript(' So I was thinking...'), 'So I was thinking');
+  assert.strictEqual(cleanTranscript('...and then we left.'), 'and then we left.');
+  assert.strictEqual(cleanTranscript('I think… maybe tomorrow'), 'I think maybe tomorrow');
+  assert.strictEqual(cleanTranscript(' ... '), '');
   assert.strictEqual(
     trimRepeats('Ahoy there. Captain is listening. Ahoy there. Captain is listening.'),
     'Ahoy there. Captain is listening.'
   );
-  assert.strictEqual(trimRepeats('thank you thank you thank you thank you'), 'thank you thank you');
+  assert.strictEqual(trimRepeats('thank you thank you thank you thank you'), 'thank you');
   assert.strictEqual(trimRepeats('that is very very good'), 'that is very very good');
+  assert.strictEqual(trimRepeats('Solved. Solved. Solved. Solved. Now the next part.'), 'Solved. Now the next part.');
+  assert.strictEqual(trimRepeats('no no, not that one'), 'no no, not that one');
+  assert.strictEqual(trimRepeats('I went to the store, the store, the store today'), 'I went to the store today');
 });
 
 function concat(a, b) {
@@ -203,4 +212,15 @@ test('sleep then wake keeps spacing; a focus change resets it', async () => {
   const mark = edits.length;
   await feed(s, [speech(1), silence(1)].reduce(concat));
   assert.strictEqual(typedText(edits.slice(mark)), 'w1 w2');
+});
+
+test('a short utterance that only repeats the previous one is dropped as a prompt echo', async () => {
+  const { s, edits } = setup({ say: 'Solved.' });
+  s.setMode('listen');
+  await feed(s, [speech(1), silence(1)].reduce(concat));
+  assert.strictEqual(typedText(edits), 'Solved.');
+  await feed(s, [speech(0.4), silence(1)].reduce(concat)); // a breath → echo
+  assert.strictEqual(typedText(edits), 'Solved.');
+  await feed(s, [speech(2), silence(1)].reduce(concat)); // really said again
+  assert.strictEqual(typedText(edits), 'Solved. Solved.');
 });

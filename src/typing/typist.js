@@ -129,15 +129,18 @@ function runOnQueue(fn) {
 }
 
 /**
- * Queue an edit: delete `truncate` characters, then type `append`.
+ * Queue an edit: step left over `keep` characters, delete `truncate`
+ * characters, type `append`, then step right over `keep` again (see
+ * diffTranscript). With keep = 0 it's plain backspace-and-type at the end.
  *
  * @param {number} truncate
  * @param {string} append
  * @param {boolean} [isFinal=false]  true at a segment boundary
+ * @param {number} [keep=0]  unchanged characters after the edit
  * @returns {Promise<void>} resolves once this edit has played (or been dropped)
  */
-function queueEdit(truncate, append, isFinal = false) {
-  return runOnQueue(() => applyEdit(truncate, append, isFinal));
+function queueEdit(truncate, append, isFinal = false, keep = 0) {
+  return runOnQueue(() => applyEdit(truncate, append, isFinal, keep));
 }
 
 /** Resolves once everything queued so far has played. */
@@ -145,7 +148,7 @@ function drain() {
   return pending;
 }
 
-async function applyEdit(truncate, append, isFinal) {
+async function applyEdit(truncate, append, isFinal, keep) {
   if (paused) {
     if (awaitingSegmentConfirmation && isFinal) {
       logger.debug('typist: segment confirmed, resuming');
@@ -158,15 +161,15 @@ async function applyEdit(truncate, append, isFinal) {
 
   const myEpoch = epoch;
   const shouldAbort = () => epoch !== myEpoch;
-  logger.debug('typist: playing edit', { truncate, append, epoch: myEpoch });
+  logger.debug('typist: playing edit', { truncate, append, keep, epoch: myEpoch });
 
   if (process.platform === 'win32') {
-    await playEditWindows(truncate, append, shouldAbort);
+    await playEditWindows(truncate, append, shouldAbort, keep);
     return;
   }
 
   const play = process.platform === 'linux' ? playEditLinux : playEditFallback;
-  const result = await play(truncate, append, shouldAbort);
+  const result = await play(truncate, append, shouldAbort, keep);
   if (result.aborted) {
     logger.debug('typist: playback superseded by a focus switch', {
       playedBackspaces: result.playedBackspaces,

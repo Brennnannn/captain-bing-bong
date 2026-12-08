@@ -22,6 +22,7 @@
 const { EventEmitter } = require('node:events');
 const { SAMPLE_RATE, STREAM } = require('./config');
 const { diffTranscript } = require('../typing/diff');
+const { norm } = require('./text');
 
 const ms = (n) => Math.round((n * SAMPLE_RATE) / 1000);
 
@@ -71,6 +72,7 @@ class Streamer extends EventEmitter {
     this.lastInferredLen = 0;
     this.typed = ''; // text emitted for the utterance currently being typed
     this.committed = ''; // committed text in the current target (for prompt + spacing)
+    this.lastUtterance = ''; // last committed utterance's text (echo check)
   }
 
   /** 'listen' (awake: type), 'wake' (asleep: wake words only) or 'off'. */
@@ -104,6 +106,7 @@ class Streamer extends EventEmitter {
     this.prerollLen = 0;
     this.typed = '';
     this.committed = '';
+    this.lastUtterance = '';
     this.enqueue(gen, async () => this.emit('edit', { truncate: 0, append: '', isFinal: true }));
   }
 
@@ -241,9 +244,9 @@ class Streamer extends EventEmitter {
     const gen = this.generation;
     this.enqueue(gen, async () => {
       if (gen !== this.generation || this.finalizedThrough >= id) return; // already committed
-      const text = await this.engine.transcribe(audio, { prompt: this.promptText() });
+      const raw = await this.engine.transcribe(audio, { prompt: this.promptText() });
       if (gen !== this.generation || this.finalizedThrough >= id || this.mode !== 'listen') return;
-      this.emitText(text, false);
+      this.emitText(this.dropEcho(raw, utt.speechHops), false);
     }).finally(() => {
       this.inferring = false;
       // More audio may have arrived while we were busy.
@@ -271,11 +274,15 @@ class Streamer extends EventEmitter {
 
     const audio = enough ? utt.audio.slice(0, endSample) : null;
     this.enqueue(gen, async () => {
-      const text = audio ? await this.engine.transcribe(audio, { prompt: this.promptText() }) : '';
+      const raw = audio ? await this.engine.transcribe(audio, { prompt: this.promptText() }) : '';
+      const text = this.dropEcho(raw, utt.speechHops);
       this.finalizedThrough = Math.max(this.finalizedThrough || 0, id);
       if (gen !== this.generation) return;
       this.emitText(text, true);
-      if (text) this.committed = (this.committed + ' ' + text).trim();
+      if (text) {
+        this.committed = (this.committed + ' ' + text).trim();
+        this.lastUtterance = text;
+      }
       this.typed = '';
     });
   }
@@ -284,10 +291,24 @@ class Streamer extends EventEmitter {
   emitText(text, isFinal) {
     const display = text ? (this.committed ? ' ' : '') + text : '';
     const hadText = this.typed !== '';
-    const { truncate, append } = diffTranscript(this.typed, display);
+    const { truncate, append, keep } = diffTranscript(this.typed, display);
     this.typed = display;
     // An empty utterance that never typed anything emits nothing.
-    if (truncate || append || (isFinal && hadText)) this.emit('edit', { truncate, append, isFinal });
+    if (truncate || append || (isFinal && hadText)) this.emit('edit', { truncate, append, keep, isFinal });
+  }
+
+  /**
+   * Whisper is given the previous text as a prompt, and on a breath, click
+   * or other near-silence it sometimes just repeats the prompt's last
+   * sentence back ("Solved." … "Solved."). A short utterance whose text is
+   * exactly the previous utterance again is treated as that echo.
+   */
+  dropEcho(text, speechHops) {
+    if (!text || !this.lastUtterance) return text;
+    const speechMs = (speechHops * this.engine.hopSamples * 1000) / SAMPLE_RATE;
+    if (speechMs >= this.p.echoMaxSpeechMs) return text;
+    const key = (t) => t.split(/\s+/).map(norm).filter(Boolean).join(' ');
+    return key(text) === key(this.lastUtterance) ? '' : text;
   }
 
   promptText() {

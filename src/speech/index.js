@@ -139,7 +139,7 @@ class SpeechService extends EventEmitter {
     this.setStatus({ phase: 'loading', name: MODELS.whisper.name });
     this.engine = await createEngine({ whisperPath: files.whisper, vadPath: files.vad });
     this.streamer = new Streamer({ engine: this.engine });
-    this.streamer.on('edit', ({ truncate, append, isFinal }) => typing.queueEdit(truncate, append, isFinal));
+    this.streamer.on('edit', ({ truncate, append, isFinal, keep }) => typing.queueEdit(truncate, append, isFinal, keep));
     this.streamer.on('speech', () => this.controller.noteSpeech());
     this.streamer.on('wake-text', (text) => {
       const woke = this.controller.heardText(text);

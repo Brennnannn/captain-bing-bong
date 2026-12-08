@@ -36,6 +36,7 @@ const STREAM = Object.freeze({
   stepMs: 400, // minimum new audio before re-transcribing an utterance in progress
   wakeWindowSec: 4, // while asleep, only the start of an utterance is checked for wake words
   promptChars: 200, // committed text passed back as the prompt, for continuity
+  echoMaxSpeechMs: 600, // a repeat of the previous utterance with less speech than this is a prompt echo (breaths, clicks)
 });
 
 module.exports = { MODELS, SAMPLE_RATE, STREAM };
