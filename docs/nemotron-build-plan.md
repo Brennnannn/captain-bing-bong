@@ -1,7 +1,8 @@
 # Build plan: whisper.cpp → Nemotron 3.5 streaming ASR
 
 Status: approved. Phase 0 done 2026-12-08: go, with the user's decisions
-below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 next.
+below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 done
+2026-12-08 (results at the end). Phase 2 next.
 
 ## Goal
 
@@ -407,3 +408,56 @@ Spike tooling (kept): `scripts/nemotron-spike.js` (`--wake`, `--lead`,
 `--clips`, `--quant`, `--beam`), `scripts/wer.js`,
 `scripts/whisper-clips.js`, `scripts/record-clips.js`. Raw outputs are in
 `D:\cbb-scratch\results`.
+
+## Phase 1 results (2026-12-08)
+
+Built `src/speech/worker.js` (utilityProcess; protocol as in Phase 1 above)
+and `src/speech/worker-client.js` (main side: forks the worker, promises for
+`init` / `vadPush` / `end` / `release`, `partial` / `error` / `exit` events,
+crash → pending calls reject + `error`, next `init()` forks a fresh worker).
+Unit tests: `test/worker-client.test.js` (client against a fake worker over a
+MessagePort pair) and `test/worker.test.js` (the worker's handler against a
+fake sherpa). Smoke test: `scripts/worker-smoke.js`.
+
+Protocol details fixed while building it:
+
+- Requests that get a reply (`init`, `audio`, `end`, `release`) carry a
+  `seq`; replies and request errors echo it. Errors with no `seq` are
+  reported as the client's `error` event.
+- `reset` resets the VAD only (state + partial hop). `final` also carries
+  `stats { audioMs, busyMs, drainMs, rtf }`. `release` replies `released`
+  and the process exits; the client waits for the exit (kills after 3 s).
+- sherpa's `Vad` exposes no probabilities, so `vad.probs` is
+  `isDetected()` as 1/0 per 512-sample hop. Silero defaults in the worker:
+  threshold 0.5, minSilence 0.1 s, minSpeech 0.1 s, maxSpeech 600 s
+  (overridable via `init.vad`; Phase 2 moves them to `config.js`).
+  Finished segments are popped and discarded, so the worker never calls
+  `Vad.front()`.
+- Electron's `utilityProcess.postMessage` only transfers MessagePorts, so
+  audio is structured-cloned to the worker (~64 KB/s). The client sends its
+  own compact copy, so caller buffers (e.g. the preroll ring) are never
+  detached; over a MessagePort transport the copy is transferred.
+- End of utterance feeds 1.2 s of silence before `inputFinished()` (as the
+  spike did); drain ≈0.4 s on the dev machine. Shorter tails drop final
+  words: 0.8 s → 17/20 clips match, 0.6 s → 15/20 ("design te", "Captain" →
+  ""). Revisit in Phase 7.
+
+Smoke test (int8 560 ms, 4 threads, greedy, 20 clips / 78 s, 20 ms feeds,
+VAD on the same audio):
+
+| Run | Load + warm-up | Overall RTF | Drain (median) | Text vs `n-int8-560.json` |
+|---|---|---|---|---|
+| Electron 39 dev | 4.2 s + 0.6 s | 0.331 | 395 ms | 20/20 identical |
+| Packed (`--dir`, worker inside `app.asar`, `asarUnpack node_modules/sherpa-onnx-*/**`) | 3.5 s + 0.6 s | 0.344 | 409 ms | 20/20 identical |
+
+Killing the worker process mid-session rejected pending calls, raised one
+`error` (exit code 1), and the next `init()` forked a new worker and loaded
+the models again. Logs: `D:\cbb-scratch\results\worker-smoke-*.log`;
+scratch pack config: `D:\cbb-scratch\pack-worker.json`.
+
+Silero VAD for Phase 5 (sherpa's export; downloaded to
+`D:\cbb-scratch\models\silero-vad\`):
+
+| File | URL | Bytes | SHA-256 |
+|---|---|---|---|
+| `silero_vad.onnx` | https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
