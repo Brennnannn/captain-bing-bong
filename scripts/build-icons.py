@@ -4,7 +4,7 @@
 
 Source art is black line work on white, all three drawn on the same circle:
   logo.png     full face: app icon, popover logo, tray while awake (listening)
-  active.png   one eye:   tray while activated (asleep, waiting for a wake word)
+  active.png   one eye:   tray in standby (asleep; the hotkey wakes it)
   dormant.png  empty:     tray while off
 
 Outputs, in assets/:
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets" / "source"
 OUT = ROOT / "assets"
 
-STATES = {"awake": "logo", "activated": "active", "off": "dormant"}
+STATES = {"awake": "logo", "standby": "active", "off": "dormant"}
 
 # Thicken the source strokes (~30 px at 1254 px) so they come out at roughly
 # this many pixels wide once shrunk to the target size.

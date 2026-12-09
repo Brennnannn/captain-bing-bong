@@ -25,11 +25,10 @@ if (process.env.CBB_USER_DATA) app.setPath('userData', process.env.CBB_USER_DATA
 const isMac = process.platform === 'darwin';
 const ASSETS = path.join(__dirname, '..', 'assets');
 
-const STATE_LABELS = {
-  [STATES.OFF]: 'Off',
-  [STATES.ACTIVATED]: 'Asleep — say a wake word',
-  [STATES.AWAKE]: 'Awake — listening',
-};
+function stateLabel(state = controller.state) {
+  if (state === STATES.STANDBY) return `Asleep — press ${hotkeyLabel()} to wake`;
+  return state === STATES.AWAKE ? 'Awake — listening' : 'Off';
+}
 
 let tray = null;
 let popover = null;
@@ -81,7 +80,7 @@ function refreshTray() {
   if (!tray) return;
   tray.setImage(trayIcon(controller.state));
   const detail = speech && speechStatusLabel(speech.status);
-  tray.setToolTip(`Captain Bing Bong — ${detail || STATE_LABELS[controller.state]}`);
+  tray.setToolTip(`Captain Bing Bong — ${detail || stateLabel()}`);
   if (process.platform === 'linux') tray.setContextMenu(buildContextMenu());
 }
 
@@ -225,8 +224,13 @@ function startAutoUpdates() {
 function buildContextMenu() {
   const on = controller.isOn;
   return Menu.buildFromTemplate([
-    { label: STATE_LABELS[controller.state], enabled: false },
-    { label: on ? 'Deactivate' : 'Activate', click: () => controller.toggle() },
+    { label: stateLabel(), enabled: false },
+    ...(controller.state === STATES.STANDBY
+      ? [
+          { label: 'Wake up', click: () => controller.wake() },
+          { label: 'Turn off', click: () => controller.deactivate() },
+        ]
+      : [{ label: on ? 'Deactivate' : 'Activate', click: () => controller.toggle() }]),
     { label: 'Settings…', click: showPopover },
     { type: 'separator' },
     {
@@ -258,7 +262,7 @@ function createTray() {
 function snapshot() {
   return {
     state: controller.state,
-    stateLabel: STATE_LABELS[controller.state],
+    stateLabel: stateLabel(),
     settings: settings.get(),
     hotkeyError,
     firstRun,

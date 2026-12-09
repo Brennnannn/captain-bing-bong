@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
+const { EventEmitter } = require('node:events');
 const { Streamer } = require('../src/speech/streamer');
 const { cleanTranscript, trimRepeats } = require('../src/speech/text');
 const { applyEdit } = require('../src/typing/diff');
@@ -8,45 +9,91 @@ const { applyEdit } = require('../src/typing/diff');
 const SR = 16000;
 const HOP = 512;
 
-// Fake engine: VAD says "speech" for loud hops; transcription returns one
-// word per 0.5 s of loud audio ("w1 w2 …"), optionally slowed down.
-function fakeEngine({ delayMs = 0, say = null } = {}) {
+const words = (n) => Array.from({ length: n }, (_, k) => `w${k + 1}`).join(' ');
+
+// Fake streaming engine. VAD says 1 for loud hops. Each utterance stream's
+// text is one word per `wordSec` of loud audio fed so far; partials are
+// emitted asynchronously (like the worker's messages) whenever that changes,
+// and end() resolves to the same text, optionally after a delay.
+function fakeEngine({ endDelayMs = 0, wordSec = 0.5, failEnd = false } = {}) {
+  const e = new EventEmitter();
   let carry = new Float32Array(0);
-  const calls = [];
-  return {
-    hopSamples: HOP,
-    calls,
-    async vadPush(chunk) {
-      const all = new Float32Array(carry.length + chunk.length);
-      all.set(carry);
-      all.set(chunk, carry.length);
-      const probs = [];
-      let i = 0;
-      for (; i + HOP <= all.length; i += HOP) probs.push(Math.abs(all[i]) > 0.1 ? 0.95 : 0.02);
-      carry = all.slice(i);
-      return probs;
-    },
-    async vadReset() {
-      carry = new Float32Array(0);
-    },
-    async transcribe(audio, opts) {
-      calls.push({ seconds: audio.length / SR, opts });
-      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
-      if (say) return say;
-      let loud = 0;
-      for (let i = 0; i < audio.length; i++) if (Math.abs(audio[i]) > 0.1) loud++;
-      const n = Math.floor(loud / (SR / 2));
-      return Array.from({ length: n }, (_, k) => `w${k + 1}`).join(' ');
-    },
+  const streams = new Map(); // id -> { loud, n }
+  e.hopSamples = HOP;
+  e.calls = [];
+
+  const add = (id, samples) => {
+    const u = streams.get(id);
+    if (!u) return;
+    for (let i = 0; i < samples.length; i++) if (Math.abs(samples[i]) > 0.1) u.loud++;
+    const n = Math.floor(u.loud / (SR * wordSec));
+    if (n === u.n) return;
+    u.n = n;
+    const text = words(n);
+    Promise.resolve().then(() => e.emit('partial', { id, text }));
   };
+
+  e.vadPush = async (chunk) => {
+    const all = new Float32Array(carry.length + chunk.length);
+    all.set(carry);
+    all.set(chunk, carry.length);
+    const probs = [];
+    let i = 0;
+    for (; i + HOP <= all.length; i += HOP) probs.push(Math.abs(all[i]) > 0.1 ? 1 : 0);
+    carry = all.slice(i);
+    return probs;
+  };
+  e.vadReset = async () => {
+    carry = new Float32Array(0);
+  };
+  e.begin = (id, preroll) => {
+    e.calls.push(['begin', id, preroll ? preroll.length : 0]);
+    streams.set(id, { loud: 0, n: 0, fed: 0 });
+    if (preroll) add(id, preroll);
+  };
+  e.feed = (id, samples) => {
+    const u = streams.get(id);
+    if (u) u.fed += samples.length;
+    add(id, samples);
+  };
+  e.cancel = (id) => {
+    e.calls.push(['cancel', id]);
+    streams.delete(id);
+  };
+  e.end = async (id) => {
+    e.calls.push(['end', id]);
+    const u = streams.get(id);
+    streams.delete(id);
+    if (endDelayMs) await new Promise((r) => setTimeout(r, endDelayMs));
+    if (failEnd) throw new Error('speech worker exited (code 1)');
+    return words(u ? u.n : 0);
+  };
+  e.ops = (op) => e.calls.filter((c) => c[0] === op);
+  return e;
 }
 
 const speech = (sec) => new Float32Array(Math.round(sec * SR)).fill(0.5);
 const silence = (sec) => new Float32Array(Math.round(sec * SR));
+const tick = () => new Promise((r) => setImmediate(r));
+
+function concat(...parts) {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
 
 async function feed(s, audio, chunkSec = 0.1) {
   const step = Math.round(chunkSec * SR);
-  for (let i = 0; i < audio.length; i += step) s.pushAudio(audio.subarray(i, i + step));
+  for (let i = 0; i < audio.length; i += step) {
+    s.pushAudio(audio.subarray(i, i + step));
+    await tick(); // let partials arrive between chunks, as they would live
+  }
+  await s.idle();
+  await tick();
   await s.idle();
 }
 
@@ -56,113 +103,176 @@ function typedText(edits) {
   return t;
 }
 
-function setup(opts) {
+function setup(opts = {}, params = {}) {
   const engine = fakeEngine(opts);
-  const s = new Streamer({ engine });
+  const s = new Streamer({ engine, params });
   const edits = [];
-  const wake = [];
+  const errors = [];
   let speechEvents = 0;
   s.on('edit', (e) => edits.push(e));
-  s.on('wake-text', (t) => wake.push(t));
   s.on('speech', () => speechEvents++);
-  s.on('error', (e) => {
-    throw e;
-  });
-  return { s, engine, edits, wake, speechCount: () => speechEvents };
+  s.on('error', (e) => errors.push(e));
+  return { s, engine, edits, errors, speechCount: () => speechEvents };
 }
 
-test('streams interim edits then commits on silence', async () => {
-  const { s, edits, speechCount } = setup();
+test('types partials while speaking, then commits on silence', async () => {
+  const { s, engine, edits, errors, speechCount } = setup();
   s.setMode('listen');
   await feed(s, speech(2));
-  assert.ok(edits.length >= 2, 'interim edits while speaking');
+  assert.ok(edits.length >= 3, 'a partial edit per new word');
   assert.ok(edits.every((e) => !e.isFinal));
-  await feed(s, silence(1));
-  const finals = edits.filter((e) => e.isFinal);
-  assert.strictEqual(finals.length, 1);
   assert.strictEqual(typedText(edits), 'w1 w2 w3 w4');
+  await feed(s, silence(1));
+  assert.strictEqual(edits.filter((e) => e.isFinal).length, 1);
+  assert.strictEqual(typedText(edits), 'w1 w2 w3 w4');
+  assert.deepStrictEqual(
+    engine.calls.map((c) => c.slice(0, 2)),
+    [
+      ['begin', 1],
+      ['end', 1],
+    ]
+  );
+  assert.ok(engine.calls[0][2] > 0, 'the stream opens with the preroll');
   assert.ok(speechCount() > 0);
+  assert.deepStrictEqual(errors, []);
 });
 
-test('second utterance gets a leading space and the prompt carries context', async () => {
-  const { s, edits, engine } = setup();
+test('the second utterance gets a leading space', async () => {
+  const { s, edits } = setup();
   s.setMode('listen');
-  await feed(s, [speech(1), silence(1), speech(1), silence(1)].reduce(concat));
+  await feed(s, concat(speech(1), silence(1), speech(1), silence(1)));
   assert.strictEqual(typedText(edits), 'w1 w2 w1 w2');
   assert.strictEqual(edits.filter((e) => e.isFinal).length, 2);
-  assert.strictEqual(engine.calls.at(-1).opts.prompt, 'w1 w2');
 });
 
-test('ignores blips shorter than minSpeechMs', async () => {
-  const { s, edits, engine } = setup();
+test('blips shorter than minSpeechMs are cancelled and type nothing', async () => {
+  const { s, engine, edits } = setup({ wordSec: 0.05 });
   s.setMode('listen');
-  await feed(s, [silence(0.5), speech(0.1), silence(1)].reduce(concat));
-  assert.strictEqual(typedText(edits), '');
-  assert.strictEqual(engine.calls.length, 0);
+  await feed(s, concat(silence(0.5), speech(0.1), silence(1)));
+  assert.strictEqual(edits.length, 0);
+  assert.deepStrictEqual(engine.ops('cancel').length, 1);
+  assert.deepStrictEqual(engine.ops('end'), []);
 });
 
-test('slow engine: still converges, never runs two transcriptions at once', async () => {
-  const { s, edits, engine } = setup({ delayMs: 30 });
-  let active = 0;
-  let maxActive = 0;
-  const orig = engine.transcribe;
-  engine.transcribe = async (...a) => {
-    maxActive = Math.max(maxActive, ++active);
-    try {
-      return await orig(...a);
-    } finally {
-      active--;
-    }
-  };
+test('partials are held back until there has been enough speech', async () => {
+  const { s, edits } = setup({ wordSec: 0.05 });
   s.setMode('listen');
-  await feed(s, [speech(3), silence(1)].reduce(concat), 0.05);
-  assert.strictEqual(maxActive, 1);
-  assert.strictEqual(typedText(edits), 'w1 w2 w3 w4 w5 w6');
+  await feed(s, speech(0.15));
+  assert.strictEqual(edits.length, 0, 'a partial exists, but only ~150 ms of speech');
+  await feed(s, speech(0.3));
+  assert.ok(typedText(edits).startsWith('w1 w2'), 'typed once past minSpeechMs');
 });
 
-test('long utterances are split at the quietest point and stay contiguous', async () => {
-  const { s, edits } = setup();
+test('a slow final: the next utterance waits for it', async () => {
+  const { s, edits } = setup({ endDelayMs: 300 });
   s.setMode('listen');
-  // 10 s speech, a short dip, 4 s speech: exceeds 12 s, so it splits at the dip.
-  await feed(s, [speech(10), silence(0.3), speech(4), silence(1)].reduce(concat));
-  const finals = edits.filter((e) => e.isFinal).length;
-  assert.strictEqual(finals, 2);
-  assert.strictEqual(typedText(edits), 'w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 ' + 'w1 w2 w3 w4 w5 w6 w7 w8');
+  await feed(s, concat(speech(1), silence(0.7), speech(1.5), silence(1)));
+  assert.strictEqual(typedText(edits), 'w1 w2 w1 w2 w3');
+  const firstFinal = edits.findIndex((e) => e.isFinal);
+  let t = '';
+  edits.slice(0, firstFinal + 1).forEach((e) => {
+    t = applyEdit(t, e);
+    assert.ok('w1 w2'.startsWith(t), `only the first utterance before its final, got "${t}"`);
+  });
 });
 
-test('newSegment drops the in-progress utterance and confirms with isFinal', async () => {
-  const { s, edits } = setup();
+test('long utterances end at the first pause after maxUtteranceSec', async () => {
+  const { s, engine, edits } = setup({}, { maxUtteranceSec: 2, hardMaxUtteranceSec: 10 });
+  s.setMode('listen');
+  // A 0.2 s dip is far shorter than endSilenceMs, but past 2 s it's a cut.
+  await feed(s, concat(speech(2.5), silence(0.2), speech(1), silence(1)));
+  assert.strictEqual(edits.filter((e) => e.isFinal).length, 2);
+  assert.strictEqual(typedText(edits), 'w1 w2 w3 w4 w5 w1 w2');
+  assert.strictEqual(engine.ops('end').length, 2);
+});
+
+test('with no pause, an utterance is cut at hardMaxUtteranceSec and goes on in a new stream', async () => {
+  const { s, engine, edits } = setup({}, { maxUtteranceSec: 2, hardMaxUtteranceSec: 3 });
+  s.setMode('listen');
+  await feed(s, concat(speech(5), silence(1)));
+  assert.strictEqual(edits.filter((e) => e.isFinal).length, 2);
+  assert.strictEqual(typedText(edits), 'w1 w2 w3 w4 w5 w6 w1 w2 w3 w4');
+  const begins = engine.ops('begin');
+  assert.strictEqual(begins.length, 2);
+  assert.strictEqual(begins[1][2], 0, 'no preroll: the audio before the cut went to the first stream');
+});
+
+test('newSegment cancels the utterance in progress and confirms with isFinal', async () => {
+  const { s, engine, edits } = setup();
   s.setMode('listen');
   await feed(s, speech(1));
   const before = edits.length;
   s.newSegment();
   await feed(s, silence(1));
-  const after = edits.slice(before);
-  assert.deepStrictEqual(after, [{ truncate: 0, append: '', isFinal: true }]);
+  assert.deepStrictEqual(edits.slice(before), [{ truncate: 0, append: '', isFinal: true }]);
+  // (The VAD's leftover hop may open a blip after it, which is cancelled too.)
+  assert.deepStrictEqual(engine.ops('cancel')[0], ['cancel', 1]);
+  assert.deepStrictEqual(engine.ops('end'), []);
   // Next utterance starts fresh: no leading space.
   const mark = edits.length;
-  await feed(s, [speech(1), silence(1)].reduce(concat));
+  await feed(s, concat(speech(1), silence(1)));
   assert.strictEqual(typedText(edits.slice(mark)), 'w1 w2');
 });
 
-test('wake mode types nothing and reports the start of each utterance', async () => {
-  const { s, edits, wake, engine } = setup();
-  s.setWakeWords(['captain', 'bing bong']);
-  s.setMode('wake');
-  await feed(s, [speech(6), silence(1)].reduce(concat));
-  assert.strictEqual(edits.length, 0);
-  assert.strictEqual(wake.length, 1);
-  assert.ok(engine.calls[0].seconds <= 4);
-  assert.strictEqual(engine.calls[0].opts.prompt, 'captain, bing bong');
+test('late partials for a cancelled or finished utterance are dropped', async () => {
+  const { s, engine, edits } = setup();
+  s.setMode('listen');
+  await feed(s, concat(speech(1), silence(1)));
+  const n = edits.length;
+  engine.emit('partial', { id: 1, text: 'w1 w2 late' });
+  engine.emit('partial', { id: 99, text: 'nobody' });
+  await s.idle();
+  assert.strictEqual(edits.length, n);
 });
 
-test('off stops everything', async () => {
-  const { s, edits, engine } = setup();
+test('off mid-utterance cancels it and stops everything', async () => {
+  const { s, engine, edits } = setup();
   s.setMode('listen');
+  await feed(s, speech(1));
   s.setMode('off');
-  await feed(s, [speech(1), silence(1)].reduce(concat));
-  assert.strictEqual(edits.length, 0);
-  assert.strictEqual(engine.calls.length, 0);
+  await feed(s, concat(speech(1), silence(1)));
+  assert.deepStrictEqual(engine.ops('cancel'), [['cancel', 1]]);
+  assert.deepStrictEqual(engine.ops('end'), []);
+  assert.strictEqual(engine.ops('begin').length, 1);
+  assert.ok(edits.every((e) => !e.isFinal));
+});
+
+test('standby commits the utterance in progress and ignores audio', async () => {
+  const { s, engine, edits } = setup({ endDelayMs: 20 });
+  s.setMode('listen');
+  await feed(s, speech(1.5));
+  s.setMode('standby');
+  await s.flushed();
+  assert.strictEqual(typedText(edits), 'w1 w2 w3');
+  assert.ok(edits.at(-1).isFinal);
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(engine.ops('begin').length, 1, 'no new stream in standby');
+});
+
+test('standby then listen keeps spacing; a focus change resets it', async () => {
+  const { s, edits } = setup();
+  s.setMode('listen');
+  await feed(s, concat(speech(1), silence(1)));
+  s.setMode('standby');
+  s.setMode('listen');
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(typedText(edits), 'w1 w2 w1 w2');
+  s.newSegment();
+  const mark = edits.length;
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(typedText(edits.slice(mark)), 'w1 w2');
+});
+
+test('a failed final keeps what was typed and the queue keeps going', async () => {
+  const { s, engine, edits, errors } = setup({ failEnd: true });
+  s.setMode('listen');
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(errors.length, 1);
+  assert.strictEqual(typedText(edits), 'w1 w2');
+  assert.ok(edits.at(-1).isFinal);
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(typedText(edits), 'w1 w2 w1 w2');
+  assert.strictEqual(engine.ops('end').length, 2);
 });
 
 test('transcript cleanup', () => {
@@ -181,46 +291,4 @@ test('transcript cleanup', () => {
   assert.strictEqual(trimRepeats('Solved. Solved. Solved. Solved. Now the next part.'), 'Solved. Now the next part.');
   assert.strictEqual(trimRepeats('no no, not that one'), 'no no, not that one');
   assert.strictEqual(trimRepeats('I went to the store, the store, the store today'), 'I went to the store today');
-});
-
-function concat(a, b) {
-  const out = new Float32Array(a.length + b.length);
-  out.set(a);
-  out.set(b, a.length);
-  return out;
-}
-
-test('leaving listen mode commits the utterance in progress', async () => {
-  const { s, edits } = setup({ delayMs: 20 });
-  s.setMode('listen');
-  await feed(s, speech(1.5));
-  s.setMode('wake');
-  await s.flushed();
-  assert.strictEqual(typedText(edits), 'w1 w2 w3');
-  assert.ok(edits.at(-1).isFinal);
-});
-
-test('sleep then wake keeps spacing; a focus change resets it', async () => {
-  const { s, edits } = setup();
-  s.setMode('listen');
-  await feed(s, [speech(1), silence(1)].reduce(concat));
-  s.setMode('wake');
-  s.setMode('listen');
-  await feed(s, [speech(1), silence(1)].reduce(concat));
-  assert.strictEqual(typedText(edits), 'w1 w2 w1 w2');
-  s.newSegment();
-  const mark = edits.length;
-  await feed(s, [speech(1), silence(1)].reduce(concat));
-  assert.strictEqual(typedText(edits.slice(mark)), 'w1 w2');
-});
-
-test('a short utterance that only repeats the previous one is dropped as a prompt echo', async () => {
-  const { s, edits } = setup({ say: 'Solved.' });
-  s.setMode('listen');
-  await feed(s, [speech(1), silence(1)].reduce(concat));
-  assert.strictEqual(typedText(edits), 'Solved.');
-  await feed(s, [speech(0.4), silence(1)].reduce(concat)); // a breath → echo
-  assert.strictEqual(typedText(edits), 'Solved.');
-  await feed(s, [speech(2), silence(1)].reduce(concat)); // really said again
-  assert.strictEqual(typedText(edits), 'Solved. Solved.');
 });

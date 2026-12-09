@@ -2,7 +2,8 @@
 
 Status: approved. Phase 0 done 2026-12-08: go, with the user's decisions
 below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 done
-2026-12-08 (results at the end). Phase 2 done 2026-12-09. Phase 3 next.
+2026-12-08 (results at the end). Phase 2 done 2026-12-09. Phase 3 done 2026-12-09 with the
+recommended answers to Q1–Q3 (results at the end). Phase 4 next.
 
 ## Goal
 
@@ -145,51 +146,260 @@ engine.release()
   `config.js`; keep `endSilenceMs` in the streamer as the source of truth.
 - Delete the Vulkan/default variant fallback and `audioCtxFor`.
 
-### Phase 3 — Streamer (≈1.5 days) — the core
+### Phase 3 — Streamer, standby, wiring (≈1.5–2 days) — the core
 
-`src/speech/streamer.js` keeps its external contract (`setMode`,
-`newSegment`, `pushAudio`, `flushed`, `idle`, events `edit` / `speech` /
-`error`) so the typing side doesn't change. `wake-text` and the wake mode go
-(see "Wake words removed" below).
+Detailed plan written 2026-12-09 after Phase 2. Decisions marked **(Q)** went
+back to the user, who accepted the recommended answer for all three
+(2026-12-09). Built as planned, except `prerollMs` (see Phase 3 results).
 
-Keep:
-- VAD-bounded utterances, preroll, `minSpeechMs`, `endSilenceMs`.
-- `generation` stale-job guard and the serialized queue.
-- off / listen modes; committing in-progress text when leaving listen.
-- `emitText` + `diffTranscript` typing (partials are mostly append-only now,
-  so edits get small).
+#### Goal
 
-Change:
-- Utterance start → `engine.begin(id, preroll)`; each chunk while in an
-  utterance → `engine.feed`; partial events → `emitText(text, false)` if
-  still current and in listen mode.
-- Finalize → `engine.end(id)` → `emitText(text, true)` and update
-  `committed`.
-- `minSpeechMs` not met at end → `engine.cancel(id)`, emit nothing.
-- `maxUtteranceSec`: keep a cap (raise to ~30 s) and still cut at the
-  quietest recent hop, but implement it as end the current stream at the cut
-  and begin a new one with the remainder. Simpler than today's
-  re-slice-and-retranscribe.
+The streamer drives one Nemotron stream per utterance through the Phase 2
+engine and types its partials live. Wake words go and are replaced by a
+hotkey-woken standby. `index.js` loads the new engine and the app runs end
+to end again on the branch. Its external contract stays the same (`setMode`,
+`newSegment`, `pushAudio`, `flushed`, `idle`; events `edit` / `speech` /
+`error`), so `src/typing/*` doesn't change.
 
-Remove: `kickInterim`, `stepMs`, `lastInferredLen`, `inferring`,
-`promptText`, `promptChars`, `dropEcho`, `echoMaxSpeechMs`, `wakePrompt`,
-`setWakeWords`, the wake mode and `wakeWindowSec`.
+#### 3.1 `src/speech/streamer.js`
 
-Wake words removed (decided after Phase 0; bare wake words at the start of
-a fresh stream decode to nothing):
-- `src/state.js`: `activated` becomes **standby**: mic off, model kept
-  loaded. The sleep timer moves awake → standby; the hotkey moves standby →
-  awake (instant, no reload). Otherwise the hotkey toggles as today: off →
-  awake, awake → off (unloads the model). Drop `heardText` and the
-  `findWakeWord` import.
-- `src/speech/index.js`: standby stops the mic and keeps the engine; drop
-  the `wake-text` handler and `setWakeWords` calls.
-- Delete `src/wake.js`. `src/settings.js`: drop `wakeWords` (ignore it if an
-  old settings file still has it). Keep `sleepTimerSeconds` (0 = never sleep).
-- `src/renderer/*`: remove the wake-word list UI; keep the sleep timer field.
-  `src/main.js`: the tray label for standby ("Asleep — press <hotkey> to wake"
-  instead of "say a wake word").
-- `config.js` `STREAM`: drop `wakeWindowSec`.
+Modes: `off`, `listen`, and a new **`standby`**. `wake` is removed.
+`standby` is needed because the mic stops in standby: an utterance in
+progress would otherwise never see its ending silence. Its rules:
+- Entering it commits any utterance in progress, as leaving `listen` does
+  today.
+- While in it, audio is ignored.
+- `committed` (spacing context) is kept, because after a wake you are
+  usually still in the same field.
+- It resets the VAD and the preroll, since there will be a gap in the audio.
+
+**Utterance lifecycle** (ids are still `nextId++`; `generation` still guards
+stale jobs):
+
+| Event | Today | New |
+|---|---|---|
+| Speech starts | `startUtterance` copies preroll into a `GrowableAudio` | `engine.begin(id, concat(preroll))`. The preroll already holds the current chunk. |
+| Chunk while in an utterance | `utt.audio.push` + `kickInterim` | `engine.feed(id, chunk)`; count `utt.samples += chunk.length` |
+| Partial arrives | – | `engine.on('partial')`: if `id === utt.id`, id > `finalizedThrough`, mode is `listen` and `utt.speechHops` meets `minSpeechMs` → enqueue (generation-gated) `emitText(text, false)` |
+| `endSilenceMs` of silence | `finalize(end)` re-transcribes the sliced audio | `finalize()`: call `engine.end(id)` **now** (the worker starts draining at once), then enqueue a job that awaits it and does `emitText(text, true)` + `committed` |
+| Speech below `minSpeechMs` at end | transcribe nothing, `emitText('', true)` | `engine.cancel(id)`; still enqueue `emitText('', true)`, so any interim text is removed (partials are gated, so normally there is none) |
+| Too long | `splitLongUtterance` re-slices at the quietest hop | see 3.2 |
+| `newSegment()` mid-utterance | drop `utt` | `engine.cancel(utt.id)`, then as today |
+| `setMode('off')` | finalize (whose job is then dropped by the generation bump) | `engine.cancel(utt.id)`, bump generation, reset, `vadReset` |
+
+Notes:
+- Routing partials through `enqueue` keeps them in order behind a pending
+  final. A partial for utterance N+1 can't be typed before N's final text
+  has been emitted and `typed` reset. The worker is FIFO, so partials for N
+  always arrive before N's `final`.
+- The `engine.end()` promise from `finalize` gets a `.catch` straight away.
+  If its queue job is skipped (newer generation) or the worker dies, the
+  rejection must not go unhandled.
+- No audio buffer is kept per utterance: `GrowableAudio`, `endSample` and the
+  `+150 ms` tail all go. The stream has already received the ending silence;
+  the worker then adds `RECOGNIZER.tailSec`. Phase 7 should try lowering
+  `tailSec`, since about 600 ms of real silence is now fed before it.
+- Remove: `kickInterim`, `inferring`, `lastInferredLen`, `promptText`,
+  `dropEcho`, `lastUtterance`, `setWakeWords` / `wakePrompt`, the `wake`
+  branch of `finalize`, and the `wake-text` event. The `norm` import goes.
+- Keep: preroll ring, `minSpeechMs`, `endSilenceMs`, the `speech` event (it
+  drives the sleep timer), `emitText` + `diffTranscript`, `newSegment`'s
+  isFinal confirm, the `queue` / `ingest` serialization, `flushed` and
+  `idle`.
+- `idle()` must also wait for outstanding `end()` promises, so that
+  `index.js` can release the engine safely after `idle()`. This holds
+  because the finalize job, which awaits `end()`, is on the queue.
+
+#### 3.2 Long utterances **(Q1)**
+
+The original plan ("end the stream at the quietest recent hop and begin a
+new one with the remainder") can't work as written. By the time we cut, the
+audio after the cut has already been fed to the old stream. Ending that
+stream would decode the remainder too, and starting a new stream with it
+would type those words twice.
+
+Recommended instead:
+- **Soft cap** `maxUtteranceSec` = 20 s: after it, end the stream at the first
+  chunk whose VAD hops include a silent one (sherpa's VAD reports silence
+  only after ≥100 ms of it), and begin the next stream with the following
+  chunk.
+- **Hard cap** `hardMaxUtteranceSec` = 30 s: if there was no pause by then,
+  cut at the current chunk boundary, accepting that a word may be split.
+
+Each piece is committed like a normal utterance. The `probs` bookkeeping per
+utterance and the quietest-hop search go away. (Alternative: drop the cap,
+since Nemotron streams don't degrade with length. The cost is that text is
+only committed at real pauses, and a 5-minute monologue is one stream.)
+
+#### 3.3 `src/speech/config.js` `STREAM`
+
+- Keep `vadThreshold`, `endSilenceMs`, `prerollMs` and `minSpeechMs`.
+- `maxUtteranceSec`: 12 → 20, plus `hardMaxUtteranceSec: 30`.
+- Remove `language`, `stepMs`, `wakeWindowSec`, `promptChars` and
+  `echoMaxSpeechMs`.
+- Rewrite the comment block, which still describes whisper.cpp's stream mode.
+
+#### 3.4 `src/state.js`: standby
+
+- `STATES = { OFF: 'off', STANDBY: 'standby', AWAKE: 'awake' }`. `ACTIVATED`
+  goes.
+- Transitions:
+  - off → awake: `activate` / `toggle`.
+  - awake → off: `toggle` / `deactivate`.
+  - awake → standby: sleep timer.
+  - standby → awake: `toggle` (the hotkey) or a new `wake()`.
+  - standby → off: `deactivate`.
+
+  `toggle()` therefore becomes: off → awake, standby → awake, awake → off.
+- Remove `heardText` and the `findWakeWord` import, and update the header
+  diagram.
+- Delete `src/wake.js`.
+
+#### 3.5 `src/speech/index.js`
+
+- `apply()` by state:
+  - **off**: as today. `streamer.setMode('off')` now cancels rather than
+    finalizes.
+  - **standby**:
+    - `mic.stop()`.
+    - `streamer.setMode('standby')`, which commits any in-progress
+      utterance; its final is still typed.
+    - Keep the engine and the typing session (focus tracking keeps spacing
+      right).
+    - If the engine isn't loaded (cannot normally happen), load nothing.
+  - **awake**: load if needed, start the typing session,
+    `setMode('listen')`, `mic.start()`.
+- Remove the `setWakeWords` calls, the `wake-text` handler and the
+  `wakeWords` part of `settingsChanged()`.
+- `load()` builds `modelPaths` from the downloaded files and calls
+  `createEngine({ modelPaths })`; the loading status uses the recognizer's
+  name. See **(Q3)** for the MODELS swap.
+- Worker crash **(Q2)**, recommended:
+  - `engine.on('error')` with `!engine.ready` → log it, set status `error`
+    ("Speech engine stopped unexpectedly — press <hotkey> to restart"), and
+    call `controller.deactivate()`.
+  - `apply(OFF)` then stops the mic and typing and releases the dead engine.
+    `release()` on a dead client is a no-op. The status stays `error`
+    (existing rule).
+  - One hotkey press reloads. No automatic restart loop.
+- Engine errors while the worker is alive (a bad request) are only logged.
+- Header comment: replace "VAD + Whisper" and the activated description.
+
+#### 3.6 Settings, renderer, tray
+
+- `src/settings.js`:
+  - Drop `wakeWords` from `DEFAULTS`, `sanitize` and `get()`. An old
+    settings file that still has it is ignored, and the key disappears on
+    the next save.
+  - Sleep timer comment: "before going to standby".
+- `src/renderer/index.html` / `renderer.js` / `styles.css`:
+  - Remove the wake-word field, `renderWakeWords` and the `.chips` styles
+    (only the wake list uses them).
+  - Sleep timer hint: "After this long without speech it goes to standby;
+    press the hotkey to wake. 0 = never sleep."
+  - `[data-state="activated"]` → `standby`.
+- `src/main.js`:
+  - `STATE_LABELS[STANDBY]` = `Asleep — press ${hotkeyLabel()} to wake`
+    (computed, since the hotkey can change).
+  - Tray menu in standby: "Wake up" (`controller.wake()`) and "Turn off"
+    (`deactivate`).
+  - Otherwise the menu stays as today: Activate / Deactivate.
+  - `app:toggle` IPC (the popover button) behaves like the hotkey.
+- Tray icons: rename `assets/tray-activated*.png` → `tray-standby*.png`
+  (4 files, `git mv`), and the `activated` key in `scripts/build-icons.py`
+  (plus its comment) to `standby`.
+
+#### 3.7 Models: pulled forward from Phase 5 **(Q3)**
+
+`index.js` still downloads and passes Whisper. The recommendation is to move
+Phase 5's `MODELS` swap into Phase 3, so the branch runs end to end and
+Phase 3 can be tried in the real app:
+- `MODELS`: `encoder`, `decoder`, `joiner` and `tokens` from the Phase 0
+  table, plus `vad` = `silero_vad.onnx` from the Phase 1 table (URLs, sizes,
+  SHA-256s already recorded).
+- Store them in a subfolder (`models/nemotron-560ms-int8/…`), so
+  `encoder.int8.onnx` has an obvious owner. Check that `models.js` creates
+  subfolders; add `mkdirSync(dirname)` if it doesn't.
+- `index.js`: download progress keys on `encoder` instead of `whisper`,
+  summing the four files for the total. The loading status name becomes
+  `Nemotron 3.5 ASR (int8, 560 ms)`.
+
+Phase 5 keeps packaging (`package.json` deps and excludes, `asarUnpack`),
+licenses and README. Until then `@fugood/whisper.node` stays installed but
+unused.
+
+#### 3.8 Tests (pulled forward from Phase 6, so `npm test` stays green)
+
+- `test/streamer.test.js`: rewrite the fake engine to the new interface.
+  - The fake VAD is as today (1/0).
+  - Partials are one word per 0.5 s of loud audio fed so far, emitted
+    asynchronously on `feed`.
+  - `end` resolves to the same text, optionally after a delay.
+  - The fake records `begin` / `feed` / `end` / `cancel`.
+
+  Cases:
+  - Partials typed live, then committed on silence.
+  - The second utterance gets a leading space.
+  - A short noise is cancelled and nothing is typed.
+  - A partial before `minSpeechMs` is not typed.
+  - Partials for a finalized or stale id are dropped.
+  - A slow `end`: the next utterance's partials wait for the final.
+  - Long-utterance soft cut at a pause, and hard cut at 30 s.
+  - `newSegment` mid-utterance cancels and confirms.
+  - `off` mid-utterance cancels.
+  - `standby` commits in progress, ignores audio and keeps spacing; a focus
+    change resets it.
+  - An `end()` rejection (worker died) emits `error` and doesn't wedge the
+    queue.
+
+  The `transcript cleanup` test stays until Phase 4 changes `text.js`.
+- `test/state.test.js`:
+  - Timer → standby.
+  - Speech pushes the timer back.
+  - The hotkey wakes from standby.
+  - `deactivate` from standby → off.
+  - Sleep timer 0 never sleeps.
+  - Settings sanitize drops `wakeWords`.
+  - Remove the wake-word cases.
+- `test/models.test.js`: adjust if it references `MODELS.whisper` or flat
+  paths.
+- `npm test` and `npm run lint` green.
+
+#### 3.9 Verify
+
+- `npm test` and `npm run lint`.
+- `npm start` on the dev machine. Models download into the new subfolder,
+  then:
+  - Dictate into Notepad: partials appear while speaking and are committed
+    after a pause.
+  - The sleep timer (set to 15 s) goes to standby: the mic indicator goes off
+    and the tray shows "Asleep — press …".
+  - The hotkey wakes instantly with no reload.
+  - Switching focus mid-utterance.
+  - Turning off mid-utterance.
+  - Killing the `cbb-speech` process gives the error status and Off; one
+    hotkey press reloads.
+- Note first-partial latency and the lag between end of speech and commit
+  for Phase 7.
+
+#### Out of scope (later phases)
+
+- Phase 4:
+  - `joinUtterance`: each stream capitalizes its first word, and may end
+    with a period even mid-sentence, until then.
+  - Language-tag stripping.
+  - Removing `cleanTranscript` / `trimRepeats`.
+- Phase 5: packaging, licenses, README, removing `@fugood/whisper.node`.
+- Phase 7: tuning `endSilenceMs`, `tailSec` and threads.
+
+#### Open questions for the user
+
+- **Q1 Long utterances:** soft cap 20 s at the next pause + hard cap 30 s
+  (recommended), or no cap at all?
+- **Q2 Worker crash:** go Off with an error, one hotkey press restarts
+  (recommended), or restart automatically once?
+- **Q3 Models:** move the `MODELS` swap from Phase 5 into Phase 3 so the app
+  runs end to end now (recommended), or keep it in Phase 5?
 
 ### Phase 4 — Text (≈0.5 day)
 
@@ -204,7 +414,7 @@ a fresh stream decode to nothing):
 
 ### Phase 5 — Models, config, packaging, license (≈1 day)
 
-- `config.js` `MODELS`: replace `whisper` with the Phase 0 export's files
+- (Moves to Phase 3 if Q3 is accepted; see 3.7.) `config.js` `MODELS`: replace `whisper` with the Phase 0 export's files
   (`encoder`, `decoder`, `joiner`, `tokens`) and replace the ggml Silero
   with sherpa's `silero_vad.onnx`. Exact URLs, sizes, SHA-256s.
 - `index.js`: download progress currently keys on `whisper`; key on the
@@ -224,7 +434,8 @@ a fresh stream decode to nothing):
 
 ### Phase 6 — Tests (≈1 day)
 
-- `test/streamer.test.js`: rewrite the fake engine to the new interface.
+- The streamer and state test rewrites move into Phase 3 (3.8); here,
+  only top up gaps. `test/streamer.test.js`: rewrite the fake engine to the new interface.
   Fake partials = one word per 0.5 s of loud audio fed so far, emitted on
   feed; final = same on `end`. Cover: partial typing, finalize commit,
   short-noise cancel, long-utterance cut, `newSegment` mid-utterance (stale
@@ -492,3 +703,67 @@ Tests: `test/engine.test.js` (engine against a fake client); `npm test`
 55/55 and `npm run lint` pass. The Phase 1 smoke test, rerun after the worker
 moved to `config.js` defaults (Electron 39 dev, int8 560 ms): 20/20 clips
 match the reference, RTF 0.365, drain median 430 ms, and kill → re-init works.
+
+## Phase 3 results (2026-12-09)
+
+Built as planned in 3.1–3.8, with Q1–Q3 answered as recommended: a soft cap
+of 20 s that ends at the next pause, a hard cap of 30 s; a worker crash sets
+an error status and turns the app Off; the `MODELS` swap pulled forward from
+Phase 5. Details that differ from the plan or that it left open:
+
+- **`prerollMs` 300 → 1000.** A fresh Nemotron stream drops or garbles its
+  first word without enough lead-in ("Send it" → "", "So I was" → "I was",
+  "Call me" → "Pro me"). This is the Phase 0 first-word drop again, made
+  worse because sherpa's VAD reports speech about 0.1 s late. On the 20
+  clips, compared with one stream per whole clip: 300 ms gave 5/20
+  identical, 600 ms 10/20, 1000 ms 19/20 and 1500 ms 19/20. Preroll only
+  holds audio from after the previous utterance ended, so it can't repeat
+  words.
+- Partials are held back until the utterance has `minSpeechMs` of speech,
+  then sent. If an `end()` fails (the worker died), the last partial is kept
+  as the committed text and the queue carries on.
+- After `newSegment()`, the VAD's leftover hop can open a tiny utterance.
+  It is cancelled by `minSpeechMs`, as any blip is.
+- Utterance ids never repeat within a streamer, even across `off`.
+- `MODELS` URLs are pinned to the Hugging Face revision
+  `ab43d895…`. The files live in `<userData>/models/nemotron-3.5-560ms-int8/`
+  (`models.js` now creates subfolders), and the VAD is
+  `<userData>/models/silero_vad.onnx`. The URLs were checked on 2026-12-09:
+  `tokens.txt` and `silero_vad.onnx` hashes match, and the three ONNX sizes
+  match.
+- The popover button follows the hotkey: Activate / Wake up / Deactivate. In
+  standby the tray menu has Wake up and Turn off.
+- The tray icons were renamed `tray-activated*` → `tray-standby*`.
+- Still present until later phases: `text.js` `cleanTranscript` /
+  `trimRepeats` (Phase 4), `@fugood/whisper.node` (Phase 5), and
+  `scripts/whisper-clips.js`, which hasn't worked since Phase 2 (delete it
+  in Phase 5).
+
+New: `scripts/streamer-smoke.js`. It runs the real engine and streamer on
+WAV clips, each clip a fresh field followed by 1.5 s of silence, and applies
+the edits to a string rather than typing. With `--realtime` it paces audio
+like the mic and reports latency.
+
+| Run (int8 560 ms, 4 threads, dev) | Identical to one stream | WER | First text after speech onset (median) | Commit after speech end (median) |
+|---|---|---|---|---|
+| preroll 300 ms | 5/20 | 25.9% | – | – |
+| preroll 1000 ms, as fast as possible | 19/20 | 25.0% | – | – |
+| preroll 1000 ms, real time | 19/20 | 25.0% | 0.92 s | 1.17 s (0.6 s of it is `endSilenceMs`) |
+
+The one differing clip is 17 ("Bing bong, okay, let's keep going with the
+list"): the stream is split differently. WER counts spoken-form numbers as
+errors, as in Phase 0.
+
+Tests: `test/streamer.test.js` rewritten (14 cases against a fake streaming
+engine) and `test/state.test.js` updated for standby; `npm test` 56/56 and
+`npm run lint` pass. The app booted with the new code on a scratch user-data
+folder, models copied in: no errors and no download. **Not yet verified in
+the real app:** dictation, sleep timer → standby, hotkey wake, focus switch,
+turning off mid-utterance, and killing `cbb-speech` (3.9's manual checks).
+These need the user at the keyboard, because the app types into the focused
+window.
+
+For Phase 7: lower `tailSec` (about 600 ms of real silence is fed before it
+now); try `endSilenceMs` 400–500; check whether a shorter preroll is enough
+with live mic audio, where background noise precedes speech instead of the
+clips' digital lead-in.

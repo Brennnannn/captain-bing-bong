@@ -9,10 +9,9 @@ const path = require('node:path');
 const DEFAULTS = Object.freeze({
   // Electron accelerator syntax.
   hotkey: 'CommandOrControl+Shift+Space',
-  // Seconds without speech, while awake, before a wake word is required
-  // again. 0 = never sleep.
+  // Seconds without speech, while awake, before going to standby (the
+  // hotkey wakes it). 0 = never sleep.
   sleepTimerSeconds: 60,
-  wakeWords: ['captain', 'cap', 'bing bong'],
   // Microphone to capture from. '' = the system default. The label is kept
   // too: device ids can change between launches or when a mic is re-plugged,
   // so it's the fallback match.
@@ -35,15 +34,7 @@ function sanitize(input, base = DEFAULTS) {
   if (typeof input.micDeviceId === 'string') out.micDeviceId = input.micDeviceId.slice(0, 200);
   if (typeof input.micLabel === 'string') out.micLabel = input.micLabel.trim().slice(0, 200);
   if (!out.micDeviceId) out.micLabel = '';
-
-  if (Array.isArray(input.wakeWords)) {
-    const seen = new Set();
-    out.wakeWords = input.wakeWords
-      .filter((w) => typeof w === 'string')
-      .map((w) => w.trim().replace(/\s+/g, ' ').slice(0, 60))
-      .filter((w) => w && !seen.has(w.toLowerCase()) && seen.add(w.toLowerCase()))
-      .slice(0, 50);
-  }
+  // Unknown keys (e.g. wakeWords from older versions) are dropped.
   return out;
 }
 
@@ -59,7 +50,7 @@ function createSettingsStore(dir) {
 
   return {
     isNew,
-    get: () => ({ ...current, wakeWords: [...current.wakeWords] }),
+    get: () => ({ ...current }),
     /** Merge a partial update, persist, and return the new settings. */
     update(partial) {
       current = sanitize(partial, current);

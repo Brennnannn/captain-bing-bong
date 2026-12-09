@@ -1,22 +1,23 @@
 'use strict';
 
-// The app's on/off/asleep state machine.
+// The app's on/off/standby state machine.
 //
-//   off ──activate──▶ awake ──(no speech for sleep timer)──▶ activated
-//    ▲                  ▲                                       │
-//    └──deactivate──────┴────────────── wake word ◀─────────────┘
+//   off     → awake    activate, or the hotkey
+//   awake   → standby  no speech for the sleep timer
+//   standby → awake    the hotkey (instant: the model stays loaded)
+//   awake   → off      deactivate, or the hotkey
+//   standby → off      deactivate
 //
-//   off:       not listening.
-//   activated: on, but asleep — only listening for a wake word.
-//   awake:     listening and typing what you say.
+//   off:     not listening; the speech model is unloaded.
+//   standby: asleep: mic off, model kept loaded, so the hotkey wakes it at once.
+//   awake:   listening and typing what you say.
 //
 // The speech engine reports activity via noteSpeech() (resets the sleep
-// timer) and heardText() (checks for wake words while asleep).
+// timer).
 
 const { EventEmitter } = require('node:events');
-const { findWakeWord } = require('./wake');
 
-const STATES = Object.freeze({ OFF: 'off', ACTIVATED: 'activated', AWAKE: 'awake' });
+const STATES = Object.freeze({ OFF: 'off', STANDBY: 'standby', AWAKE: 'awake' });
 
 class StateController extends EventEmitter {
   constructor({ getSettings }) {
@@ -40,25 +41,20 @@ class StateController extends EventEmitter {
     this.setState(STATES.OFF);
   }
 
+  /** Wake from standby. */
+  wake() {
+    if (this.state === STATES.STANDBY) this.setState(STATES.AWAKE);
+  }
+
+  /** The hotkey: off → awake, standby → awake, awake → off. */
   toggle() {
-    if (this.isOn) this.deactivate();
-    else this.activate();
+    if (this.state === STATES.AWAKE) this.deactivate();
+    else this.setState(STATES.AWAKE);
   }
 
   /** Speech was heard while awake: push the sleep deadline back. */
   noteSpeech() {
     if (this.state === STATES.AWAKE) this.armSleepTimer();
-  }
-
-  /**
-   * Text from the speech engine. While asleep, a wake word wakes us.
-   * Returns true if this text woke the system.
-   */
-  heardText(text) {
-    if (this.state !== STATES.ACTIVATED) return false;
-    if (!findWakeWord(text, this.getSettings().wakeWords)) return false;
-    this.setState(STATES.AWAKE);
-    return true;
   }
 
   /** Re-apply the sleep timer after a settings change. */
@@ -79,7 +75,7 @@ class StateController extends EventEmitter {
     this.clearSleepTimer();
     const secs = this.getSettings().sleepTimerSeconds;
     if (!secs) return; // 0 = never sleep
-    this.sleepTimer = setTimeout(() => this.setState(STATES.ACTIVATED), secs * 1000);
+    this.sleepTimer = setTimeout(() => this.setState(STATES.STANDBY), secs * 1000);
     if (this.sleepTimer.unref) this.sleepTimer.unref();
   }
 

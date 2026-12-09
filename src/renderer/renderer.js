@@ -167,42 +167,6 @@ $('sleep').addEventListener('change', async () => {
   render(await api.updateSettings({ sleepTimerSeconds: $('sleep').value }));
 });
 
-// ---- Wake words -----------------------------------------------------------------
-
-function renderWakeWords() {
-  const list = $('wakeList');
-  list.replaceChildren(
-    ...snap.settings.wakeWords.map((word) => {
-      const li = document.createElement('li');
-      li.textContent = word;
-      const x = document.createElement('button');
-      x.type = 'button';
-      x.textContent = '×';
-      x.title = `Remove “${word}”`;
-      x.addEventListener('click', async () => {
-        const wakeWords = snap.settings.wakeWords.filter((w) => w !== word);
-        render(await api.updateSettings({ wakeWords }));
-      });
-      li.append(x);
-      return li;
-    })
-  );
-  if (!snap.settings.wakeWords.length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'No wake words — the system can’t wake once asleep.';
-    list.append(li);
-  }
-}
-
-$('wakeInput').addEventListener('keydown', async (e) => {
-  if (e.key !== 'Enter') return;
-  const word = $('wakeInput').value.trim();
-  if (!word) return;
-  $('wakeInput').value = '';
-  render(await api.updateSettings({ wakeWords: [...snap.settings.wakeWords, word] }));
-});
-
 // ---- State + toggle -------------------------------------------------------------
 
 $('toggle').addEventListener('click', async () => render(await api.toggle()));
@@ -222,15 +186,15 @@ function render(next) {
   snap = next;
   document.body.dataset.state = snap.state;
   $('stateLabel').textContent = snap.stateLabel;
-  $('toggle').textContent = snap.state === 'off' ? 'Activate' : 'Deactivate';
-  $('toggle').classList.toggle('danger', snap.state !== 'off');
+  // Same as the hotkey: off → awake, standby → awake, awake → off.
+  $('toggle').textContent = { off: 'Activate', standby: 'Wake up', awake: 'Deactivate' }[snap.state] || 'Activate';
+  $('toggle').classList.toggle('danger', snap.state === 'awake');
   if (document.activeElement !== $('sleep')) $('sleep').value = snap.settings.sleepTimerSeconds;
   renderSpeech(snap.speech);
   $('welcome').hidden = !snap.firstRun;
   $('welcomeHotkey').textContent = formatAccelerator(snap.settings.hotkey);
   renderHotkey();
   renderMic();
-  renderWakeWords();
 }
 
 api.onUpdate(render);

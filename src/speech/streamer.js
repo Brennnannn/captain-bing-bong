@@ -1,48 +1,41 @@
 'use strict';
 
-// Turns a live 16 kHz audio stream into typing edits, whisper.cpp
-// stream-mode style:
+// Turns a live 16 kHz audio stream into typing edits, using a streaming
+// recognizer (Nemotron, through engine.js):
 //
 //   - Silero VAD finds utterances (speech bounded by silence).
-//   - While an utterance is in progress it's re-transcribed repeatedly; each
-//     new hypothesis is diffed against what was already typed, so only the
-//     changed tail is retyped ("edit" events, isFinal = false).
-//   - When the utterance ends (silence) or gets too long, it's transcribed
-//     once more and committed ("edit" with isFinal = true).
+//   - Each utterance is one recognizer stream: it opens with a little audio
+//     from before the speech (preroll), every chunk is fed as it arrives, and
+//     the recognizer's growing partial text is diffed against what's already
+//     typed, so only the changed tail is retyped ("edit", isFinal = false).
+//   - When the utterance ends (silence) or runs too long, the stream is
+//     finished and its final text committed ("edit" with isFinal = true).
 //
-// In 'wake' mode (asleep) nothing is typed: each utterance's start is
-// transcribed and emitted as "wake-text" for wake-word checking.
+// Modes: 'listen' (awake: type), 'standby' (asleep: the mic is off, audio is
+// ignored, but spacing context is kept for when it wakes) and 'off'.
 //
 // The engine is injected so this logic is testable without a model:
-//   engine.transcribe(Float32Array, { prompt }) -> Promise<string>  (cleaned text)
-//   engine.vadPush(Float32Array) -> Promise<number[]>  (one prob per hop)
+//   engine.hopSamples                       512 (one VAD value per hop)
+//   engine.vadPush(Float32Array) -> Promise<number[]>
 //   engine.vadReset() -> Promise<void>
-//   engine.hopSamples  (512 for Silero)
+//   engine.begin(id, preroll) / feed(id, chunk) / cancel(id)
+//   engine.end(id) -> Promise<string>       final text
+//   engine.on('partial', ({ id, text }))
 
 const { EventEmitter } = require('node:events');
 const { SAMPLE_RATE, STREAM } = require('./config');
 const { diffTranscript } = require('../typing/diff');
-const { norm } = require('./text');
 
 const ms = (n) => Math.round((n * SAMPLE_RATE) / 1000);
 
-class GrowableAudio {
-  constructor() {
-    this.buf = new Float32Array(SAMPLE_RATE * 4);
-    this.length = 0;
+function concat(chunks, length) {
+  const out = new Float32Array(length);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
   }
-  push(chunk) {
-    if (this.length + chunk.length > this.buf.length) {
-      const next = new Float32Array(Math.max(this.buf.length * 2, this.length + chunk.length));
-      next.set(this.buf.subarray(0, this.length));
-      this.buf = next;
-    }
-    this.buf.set(chunk, this.length);
-    this.length += chunk.length;
-  }
-  slice(start = 0, end = this.length) {
-    return this.buf.slice(start, end);
-  }
+  return out;
 }
 
 class Streamer extends EventEmitter {
@@ -52,44 +45,53 @@ class Streamer extends EventEmitter {
     this.p = { ...STREAM, ...params };
     this.mode = 'off';
     // These survive reset(): jobs from before a reset must stay serialized
-    // behind one queue and be recognizably stale.
-    this.queue = Promise.resolve(); // serialized inference + emission
+    // behind one queue and be recognizably stale, and utterance ids are never
+    // reused, so a late partial can't be mistaken for a newer utterance's.
+    this.queue = Promise.resolve(); // serialized emission (partials and finals, in order)
     this.ingest = Promise.resolve(); // serialized VAD
     this.generation = 0; // bumped by newSegment()/off: drops stale jobs
-    this.inferring = false;
+    this.nextId = 1;
+    this.finalizedThrough = 0; // highest utterance id that was ended or cancelled
     this.reset();
+    if (typeof engine.on === 'function') engine.on('partial', (p) => this.onPartial(p));
   }
 
   reset() {
-    this.total = 0; // samples pushed since reset
-    this.hops = 0; // VAD hops processed
-    this.preroll = []; // recent chunks while not in an utterance
-    this.prerollLen = 0;
-    this.utt = null; // { id, audio, start, speechHops, firstHop, probs }
-    this.nextId = 1;
-    this.finalizedThrough = 0;
-    this.lastSpeechSample = -Infinity;
-    this.lastInferredLen = 0;
+    this.total = 0; // samples processed since reset
     this.typed = ''; // text emitted for the utterance currently being typed
-    this.committed = ''; // committed text in the current target (for prompt + spacing)
-    this.lastUtterance = ''; // last committed utterance's text (echo check)
+    this.lastPartial = ''; // its latest partial text, kept in case end() fails
+    this.committed = ''; // committed text in the current target (for spacing)
+    this.resetCapture();
   }
 
-  /** 'listen' (awake: type), 'wake' (asleep: wake words only) or 'off'. */
+  /** Forget the audio context: preroll, utterance, silence tracking. */
+  resetCapture() {
+    this.preroll = []; // recent chunks while not in an utterance
+    this.prerollLen = 0;
+    this.utt = null; // { id, samples, speechHops, partial }
+    this.lastSpeechSample = -Infinity;
+  }
+
+  /** 'listen' (awake: type), 'standby' (asleep: keep spacing, ignore audio) or 'off'. */
   setMode(mode) {
     if (mode === this.mode) return;
-    const prev = this.mode;
-    // Leaving listen: commit what's in progress (while still in listen mode,
-    // so it's committed as text rather than checked for wake words).
-    if (prev === 'listen' && this.utt) this.finalize(this.utt.audio.length);
+    // Leaving listen: commit what's in progress, unless turning off (that's
+    // deliberate: drop it).
+    if (this.utt) {
+      if (mode === 'off') this.cancelUtterance();
+      else this.finalize();
+    }
     this.mode = mode;
     if (mode === 'off') {
       this.generation++;
       this.reset();
       this.engine.vadReset().catch(() => {});
-      return;
+    } else if (mode === 'standby') {
+      // The mic stops: there will be a gap in the audio.
+      this.resetCapture();
+      this.engine.vadReset().catch(() => {});
     }
-    // Spacing/prompt context (`committed`) survives sleep → wake: you're
+    // Spacing context (`committed`) survives standby → listen: you're
     // usually still in the same text field. It resets only on newSegment()
     // (focus moved) or off.
   }
@@ -100,32 +102,32 @@ class Streamer extends EventEmitter {
    * confirm with an isFinal edit once anything queued before is drained.
    */
   newSegment() {
+    this.cancelUtterance();
     const gen = ++this.generation;
-    this.utt = null;
     this.preroll = [];
     this.prerollLen = 0;
     this.typed = '';
+    this.lastPartial = '';
     this.committed = '';
-    this.lastUtterance = '';
     this.enqueue(gen, async () => this.emit('edit', { truncate: 0, append: '', isFinal: true }));
   }
 
   /** Feed captured audio (Float32 mono 16 kHz). Serialized internally. */
   pushAudio(chunk) {
-    if (this.mode === 'off' || !chunk.length) return this.ingest;
+    if (this.mode !== 'listen' || !chunk.length) return this.ingest;
     this.ingest = this.ingest.then(() => this.process(chunk)).catch((e) => this.emit('error', e));
     return this.ingest;
   }
 
   /**
-   * Resolves once the inference jobs queued so far have run (and emitted
+   * Resolves once the emission jobs queued so far have run (and emitted
    * their edits). Unlike idle(), doesn't wait for audio that keeps arriving.
    */
   flushed() {
     return this.queue;
   }
 
-  /** Resolves when all pushed audio and queued inference are processed. */
+  /** Resolves when all pushed audio and queued jobs (final texts included) are processed. */
   async idle() {
     await this.ingest;
     let q;
@@ -137,9 +139,10 @@ class Streamer extends EventEmitter {
 
   async process(chunk) {
     const probs = await this.engine.vadPush(chunk);
+    if (this.mode !== 'listen') return; // went to standby/off while the VAD ran
     this.total += chunk.length;
 
-    if (this.utt) this.utt.audio.push(chunk);
+    if (this.utt) this.feed(chunk);
     else {
       this.preroll.push(chunk);
       this.prerollLen += chunk.length;
@@ -148,80 +151,84 @@ class Streamer extends EventEmitter {
       }
     }
 
+    // Hop positions are approximate within the chunk (the VAD carries partial
+    // hops over), which is fine at this resolution.
     const hop = this.engine.hopSamples;
-    for (const prob of probs) {
-      const hopIndex = this.hops++;
+    let pause = false;
+    probs.forEach((prob, i) => {
       const speech = prob >= this.p.vadThreshold;
-      if (speech && !this.utt) this.startUtterance(hopIndex);
-      if (!this.utt) continue;
-      this.utt.probs.push(prob);
-      if (!speech) continue;
-      this.lastSpeechSample = (hopIndex + 1) * hop;
+      if (!speech) pause = true;
+      if (speech && !this.utt) this.startUtterance();
+      if (!this.utt || !speech) return;
+      this.lastSpeechSample = this.total - (probs.length - 1 - i) * hop;
       this.utt.speechHops++;
       this.emit('speech');
-    }
+    });
 
-    if (!this.utt) return;
+    const { utt } = this;
+    if (!utt) return;
 
-    const silence = this.total - this.lastSpeechSample;
-    if (silence >= ms(this.p.endSilenceMs)) {
-      // End the utterance where the silence began (plus a little tail).
-      const end = Math.min(this.utt.audio.length, this.lastSpeechSample - this.utt.start + ms(150));
-      this.finalize(end);
+    if (this.total - this.lastSpeechSample >= ms(this.p.endSilenceMs)) {
+      this.finalize();
       return;
     }
 
-    if (this.utt.audio.length >= this.p.maxUtteranceSec * SAMPLE_RATE) {
-      this.splitLongUtterance();
+    const len = utt.samples / SAMPLE_RATE;
+    if (len >= this.p.hardMaxUtteranceSec) {
+      // No pause for a long time: cut here (a word may be split) and carry on
+      // in a new stream straight away.
+      this.finalize();
+      this.startUtterance({ preroll: false });
+      return;
+    }
+    if (len >= this.p.maxUtteranceSec && pause) {
+      // Long enough: end at this pause. The next speech starts a new stream.
+      this.finalize();
       return;
     }
 
-    if (this.mode === 'listen') this.kickInterim();
+    if (utt.partial != null && this.speechEnough(utt)) this.queuePartial(utt.id, utt.partial);
   }
 
-  startUtterance(firstHop) {
-    // The preroll already includes the current chunk.
-    const audio = new GrowableAudio();
-    for (const c of this.preroll) audio.push(c);
+  startUtterance({ preroll = true } = {}) {
+    const id = this.nextId++;
+    const audio = preroll ? concat(this.preroll, this.prerollLen) : null;
     this.preroll = [];
     this.prerollLen = 0;
-    const start = this.total - audio.length; // absolute sample index of audio[0]
-    this.utt = { id: this.nextId++, audio, start, speechHops: 0, firstHop, probs: [] };
-    this.lastInferredLen = 0;
+    this.utt = { id, samples: audio ? audio.length : 0, speechHops: 0, partial: null };
+    this.engine.begin(id, audio);
   }
 
-  /** Cut at the quietest point in the last few seconds; commit the first part. */
-  splitLongUtterance() {
+  feed(chunk) {
+    this.utt.samples += chunk.length;
+    this.engine.feed(this.utt.id, chunk);
+  }
+
+  speechEnough(utt) {
+    return utt.speechHops * this.engine.hopSamples >= ms(this.p.minSpeechMs);
+  }
+
+  /** A partial from the engine: type it if it's for the current utterance. */
+  onPartial({ id, text }) {
     const { utt } = this;
-    const hop = this.engine.hopSamples;
-    const len = utt.audio.length;
-    const searchFrom = len - 4 * SAMPLE_RATE;
-    const searchTo = len - ms(300);
-    let bestHop = -1;
-    let bestProb = Infinity;
-    utt.probs.forEach((prob, i) => {
-      const at = (utt.firstHop + i) * hop - utt.start; // hop start, relative to utterance
-      if (at >= searchFrom && at <= searchTo && prob < bestProb) {
-        bestProb = prob;
-        bestHop = i;
-      }
+    if (!utt || id !== utt.id || this.mode !== 'listen') return;
+    // Hold partials back until there's been enough speech to count as an
+    // utterance (a cough shouldn't flash text); process() sends it later.
+    if (!this.speechEnough(utt)) {
+      utt.partial = text;
+      return;
+    }
+    this.queuePartial(id, text);
+  }
+
+  queuePartial(id, text) {
+    if (this.utt && this.utt.id === id) this.utt.partial = null;
+    const gen = this.generation;
+    this.enqueue(gen, async () => {
+      if (this.finalizedThrough >= id || this.mode !== 'listen') return;
+      this.lastPartial = text;
+      this.emitText(text, false);
     });
-    const cut = bestHop >= 0 ? (utt.firstHop + bestHop) * hop - utt.start : searchTo;
-    const rest = utt.audio.slice(cut);
-    const restProbs = bestHop >= 0 ? utt.probs.slice(bestHop) : [];
-    this.finalize(cut);
-    // Carry the remainder into a new utterance (no gap, no overlap).
-    const audio = new GrowableAudio();
-    audio.push(rest);
-    this.utt = {
-      id: this.nextId++,
-      audio,
-      start: utt.start + cut,
-      speechHops: restProbs.filter((p) => p >= this.p.vadThreshold).length,
-      firstHop: bestHop >= 0 ? utt.firstHop + bestHop : Math.ceil((utt.start + cut) / hop),
-      probs: restProbs,
-    };
-    this.lastInferredLen = 0;
   }
 
   enqueue(gen, job) {
@@ -231,59 +238,50 @@ class Streamer extends EventEmitter {
     return this.queue;
   }
 
-  kickInterim() {
+  /** Drop the utterance in progress without typing anything more for it. */
+  cancelUtterance() {
     const { utt } = this;
-    if (this.inferring || !utt) return;
-    if (utt.audio.length - this.lastInferredLen < ms(this.p.stepMs)) return;
-    if (utt.speechHops * this.engine.hopSamples < ms(this.p.minSpeechMs)) return;
-
-    this.inferring = true;
-    const id = utt.id;
-    const audio = utt.audio.slice();
-    this.lastInferredLen = audio.length;
-    const gen = this.generation;
-    this.enqueue(gen, async () => {
-      if (gen !== this.generation || this.finalizedThrough >= id) return; // already committed
-      const raw = await this.engine.transcribe(audio, { prompt: this.promptText() });
-      if (gen !== this.generation || this.finalizedThrough >= id || this.mode !== 'listen') return;
-      this.emitText(this.dropEcho(raw, utt.speechHops), false);
-    }).finally(() => {
-      this.inferring = false;
-      // More audio may have arrived while we were busy.
-      if (this.utt && this.mode === 'listen') this.kickInterim();
-    });
+    if (!utt) return;
+    this.utt = null;
+    this.finalizedThrough = Math.max(this.finalizedThrough, utt.id);
+    this.engine.cancel(utt.id);
   }
 
-  finalize(endSample) {
+  /** End the utterance in progress and commit its final text. */
+  finalize() {
     const { utt } = this;
-    this.utt = null;
     if (!utt) return;
-    const id = utt.id;
-    const enough = utt.speechHops * this.engine.hopSamples >= ms(this.p.minSpeechMs);
+    this.utt = null;
+    this.finalizedThrough = Math.max(this.finalizedThrough, utt.id);
     const gen = this.generation;
 
-    if (this.mode === 'wake') {
-      if (!enough) return;
-      const audio = utt.audio.slice(0, Math.min(endSample, this.p.wakeWindowSec * SAMPLE_RATE));
-      this.enqueue(gen, async () => {
-        const text = await this.engine.transcribe(audio, { prompt: this.wakePrompt || '' });
-        if (gen === this.generation && text) this.emit('wake-text', text);
-      });
-      return;
+    let ending = null;
+    if (this.speechEnough(utt)) {
+      // Ask now, so the worker starts draining at once; the job below waits
+      // its turn to emit. A job dropped as stale must not leave the rejection
+      // unhandled.
+      ending = this.engine.end(utt.id);
+      ending.catch(() => {});
+    } else {
+      this.engine.cancel(utt.id); // clicks, coughs
     }
 
-    const audio = enough ? utt.audio.slice(0, endSample) : null;
     this.enqueue(gen, async () => {
-      const raw = audio ? await this.engine.transcribe(audio, { prompt: this.promptText() }) : '';
-      const text = this.dropEcho(raw, utt.speechHops);
-      this.finalizedThrough = Math.max(this.finalizedThrough || 0, id);
+      let text = '';
+      if (ending) {
+        try {
+          text = await ending;
+        } catch (error) {
+          // The worker died mid-utterance: keep what was already typed.
+          this.emit('error', error);
+          text = this.lastPartial;
+        }
+      }
       if (gen !== this.generation) return;
       this.emitText(text, true);
-      if (text) {
-        this.committed = (this.committed + ' ' + text).trim();
-        this.lastUtterance = text;
-      }
+      if (text) this.committed = (this.committed + ' ' + text).trim();
       this.typed = '';
+      this.lastPartial = '';
     });
   }
 
@@ -295,28 +293,6 @@ class Streamer extends EventEmitter {
     this.typed = display;
     // An empty utterance that never typed anything emits nothing.
     if (truncate || append || (isFinal && hadText)) this.emit('edit', { truncate, append, keep, isFinal });
-  }
-
-  /**
-   * Whisper is given the previous text as a prompt, and on a breath, click
-   * or other near-silence it sometimes just repeats the prompt's last
-   * sentence back ("Solved." … "Solved."). A short utterance whose text is
-   * exactly the previous utterance again is treated as that echo.
-   */
-  dropEcho(text, speechHops) {
-    if (!text || !this.lastUtterance) return text;
-    const speechMs = (speechHops * this.engine.hopSamples * 1000) / SAMPLE_RATE;
-    if (speechMs >= this.p.echoMaxSpeechMs) return text;
-    const key = (t) => t.split(/\s+/).map(norm).filter(Boolean).join(' ');
-    return key(text) === key(this.lastUtterance) ? '' : text;
-  }
-
-  promptText() {
-    return this.committed.slice(-this.p.promptChars);
-  }
-
-  setWakeWords(words) {
-    this.wakePrompt = words.join(', ');
   }
 }
 

@@ -29,7 +29,7 @@ function hashFile(file, hash = crypto.createHash('sha256')) {
 async function ensureModel(spec, dir, { fetch: fetchImpl, onProgress = () => {}, signal } = {}) {
   const file = path.join(dir, spec.file);
   const part = file + '.part';
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true }); // spec.file may name a subfolder
 
   if (fs.existsSync(file)) {
     // Size check only on the hot path; the full hash ran when it was downloaded.

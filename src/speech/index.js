@@ -1,16 +1,16 @@
 'use strict';
 
-// Ties mic capture → Streamer (VAD + Whisper) → typing, driven by the app
-// state:
+// Ties mic capture → Streamer (VAD + Nemotron, via the speech worker) →
+// typing, driven by the app state:
 //   off       mic off, model unloaded
-//   activated mic on, listening for wake words only (nothing typed)
+//   standby   mic off, model kept loaded (the hotkey wakes it at once)
 //   awake     mic on, streaming transcription into the focused app
 
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { logger } = require('../typing/logger');
 const typing = require('../typing');
-const { MODELS } = require('./config');
+const { MODELS, RECOGNIZER_NAME } = require('./config');
 const { ensureModel, hasModel } = require('./models');
 const { createEngine } = require('./engine');
 const { Streamer } = require('./streamer');
@@ -77,17 +77,20 @@ class SpeechService extends EventEmitter {
       if (this.controller.state !== state) return this.apply();
     }
 
-    this.streamer.setWakeWords(this.getSettings().wakeWords);
-
     // The typing session (and its focus tracking) runs whenever we're on,
-    // asleep included: only 'listen' mode emits text, but focus changes
-    // while asleep still need to reset spacing for the next field. It also
-    // means a slow final pass that lands just after falling asleep still
-    // gets typed.
+    // standby included: only 'listen' mode emits text, but focus changes
+    // during standby still need to reset spacing for the next field. It also
+    // means the final text of an utterance cut short by standby still gets
+    // typed.
     if (!typing.isSessionActive()) {
       await typing.startSession({ onSegmentRequested: () => this.streamer && this.streamer.newSegment() });
     }
-    this.streamer.setMode(state === STATES.AWAKE ? 'listen' : 'wake');
+    if (state === STATES.STANDBY) {
+      this.mic.stop();
+      this.streamer.setMode('standby'); // commits the utterance in progress
+      return;
+    }
+    this.streamer.setMode('listen');
     await this.mic.start();
   }
 
@@ -95,14 +98,17 @@ class SpeechService extends EventEmitter {
   ensureModels() {
     if (!this.downloading) {
       this.downloading = (async () => {
+        // One progress bar for all the files (the encoder is ~95% of it).
+        const total = Object.values(MODELS).reduce((sum, spec) => sum + spec.size, 0);
+        let done = 0;
         const files = {};
         for (const [key, spec] of Object.entries(MODELS)) {
           files[key] = await ensureModel(spec, this.modelsDir, {
-            onProgress: (received, total) => {
-              if (key !== 'whisper') return; // the VAD model is under 1 MB
-              this.setStatus({ phase: 'downloading', received, total, name: spec.name });
+            onProgress: (received) => {
+              this.setStatus({ phase: 'downloading', received: done + received, total, name: RECOGNIZER_NAME });
             },
           });
+          done += spec.size;
         }
         return files;
       })().finally(() => {
@@ -136,17 +142,34 @@ class SpeechService extends EventEmitter {
 
   async load() {
     const files = await this.ensureModels();
-    this.setStatus({ phase: 'loading', name: MODELS.whisper.name });
-    this.engine = await createEngine({ whisperPath: files.whisper, vadPath: files.vad });
-    this.streamer = new Streamer({ engine: this.engine });
+    this.setStatus({ phase: 'loading', name: RECOGNIZER_NAME });
+    const engine = await createEngine({ modelPaths: files });
+    engine.on('error', (error) => this.engineError(engine, error));
+    this.engine = engine;
+    this.streamer = new Streamer({ engine });
     this.streamer.on('edit', ({ truncate, append, isFinal, keep }) => typing.queueEdit(truncate, append, isFinal, keep));
     this.streamer.on('speech', () => this.controller.noteSpeech());
-    this.streamer.on('wake-text', (text) => {
-      const woke = this.controller.heardText(text);
-      logger.debug('speech: wake check', { text, woke });
+    this.streamer.on('error', (error) => {
+      // Once the worker has died every chunk fails the same way; engineError()
+      // has already reported it.
+      if (engine.ready) logger.error('speech: streamer error', error);
     });
-    this.streamer.on('error', (error) => logger.error('speech: streamer error', error));
     this.setStatus({ phase: 'ready', variant: this.engine.variant });
+  }
+
+  /**
+   * The speech worker crashed (or reported an error no call owns). A crash
+   * turns the app off with an error status; one hotkey press reloads.
+   */
+  engineError(engine, error) {
+    if (engine !== this.engine) return;
+    if (engine.ready) {
+      logger.warn('speech: engine error', error);
+      return;
+    }
+    logger.error('speech: engine stopped', error);
+    this.setStatus({ phase: 'error', message: 'The speech engine stopped unexpectedly. Turn it on again to restart.' });
+    this.controller.deactivate();
   }
 
   micFromSettings() {
@@ -156,7 +179,6 @@ class SpeechService extends EventEmitter {
 
   settingsChanged() {
     this.mic.setDevice(this.micFromSettings());
-    if (this.streamer) this.streamer.setWakeWords(this.getSettings().wakeWords);
   }
 
   async shutdown() {

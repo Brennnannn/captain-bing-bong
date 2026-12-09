@@ -2,7 +2,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { StateController, STATES } = require('../src/state');
-const { findWakeWord } = require('../src/wake');
 const { sanitize, DEFAULTS, createSettingsStore } = require('../src/settings');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -25,61 +24,63 @@ test('activate starts awake; toggle turns off', () => {
   assert.deepStrictEqual(seen, ['awake', 'off']);
 });
 
-test('sleeps after the timer, speech pushes it back, wake word wakes', (t) => {
+test('sleeps to standby after the timer; speech pushes it back; the hotkey wakes', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { c } = make({ sleepTimerSeconds: 10 });
+  const { c, seen } = make({ sleepTimerSeconds: 10 });
   c.activate();
   t.mock.timers.tick(9000);
   c.noteSpeech();
   t.mock.timers.tick(9000);
   assert.strictEqual(c.state, STATES.AWAKE, 'speech reset the timer');
   t.mock.timers.tick(1000);
-  assert.strictEqual(c.state, STATES.ACTIVATED);
-  assert.strictEqual(c.heardText('just chatting'), false);
-  assert.strictEqual(c.heardText('Hey, Captain!'), true);
+  assert.strictEqual(c.state, STATES.STANDBY);
+  c.noteSpeech(); // no effect in standby
+  assert.strictEqual(c.state, STATES.STANDBY);
+  c.toggle(); // the hotkey
   assert.strictEqual(c.state, STATES.AWAKE);
+  t.mock.timers.tick(10000);
+  assert.strictEqual(c.state, STATES.STANDBY, 'the timer runs again after waking');
+  c.wake();
+  assert.strictEqual(c.state, STATES.AWAKE);
+  assert.deepStrictEqual(seen, ['awake', 'standby', 'awake', 'standby', 'awake']);
 });
 
-test('sleep timer 0 never sleeps; wake words ignored when off or awake', (t) => {
+test('sleep timer 0 never sleeps', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { c } = make({ sleepTimerSeconds: 0 });
-  assert.strictEqual(c.heardText('captain'), false);
-  assert.strictEqual(c.state, STATES.OFF);
   c.activate();
   t.mock.timers.tick(10 ** 9);
   assert.strictEqual(c.state, STATES.AWAKE);
-  assert.strictEqual(c.heardText('captain'), false);
 });
 
-test('deactivating while asleep clears everything', (t) => {
+test('deactivating from standby turns off; wake() does nothing when off or awake', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { c } = make({ sleepTimerSeconds: 5 });
+  c.wake();
+  assert.strictEqual(c.state, STATES.OFF);
   c.activate();
   t.mock.timers.tick(5000);
+  assert.strictEqual(c.state, STATES.STANDBY);
   c.deactivate();
   assert.strictEqual(c.state, STATES.OFF);
-  assert.strictEqual(c.heardText('captain'), false);
-});
-
-test('wake word matching: whole words, case/accents/punctuation-insensitive', () => {
-  const words = ['bing bong', 'Captain'];
-  assert.strictEqual(findWakeWord('Bing-bong! you there?', words), 'bing bong');
-  assert.strictEqual(findWakeWord('CAPTAIN.', words), 'Captain');
-  assert.strictEqual(findWakeWord('captaincy is hard', words), null);
-  assert.strictEqual(findWakeWord('bingbong', words), null);
-  assert.strictEqual(findWakeWord('olé', ['ole']), 'ole');
+  t.mock.timers.tick(10 ** 6);
+  assert.strictEqual(c.state, STATES.OFF, 'no timer left behind');
 });
 
 test('settings sanitize and persist', () => {
-  const s = sanitize({ sleepTimerSeconds: '-4', wakeWords: [' Hey  you ', 'hey you', 3, ''], hotkey: 7 });
+  const s = sanitize({ sleepTimerSeconds: '-4', wakeWords: ['captain'], hotkey: 7 });
   assert.strictEqual(s.sleepTimerSeconds, 0);
-  assert.deepStrictEqual(s.wakeWords, ['Hey you']);
+  assert.strictEqual('wakeWords' in s, false, 'old wake-word settings are dropped');
   assert.strictEqual(s.hotkey, DEFAULTS.hotkey);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cbb-'));
   createSettingsStore(dir).update({ sleepTimerSeconds: 90 });
   assert.strictEqual(createSettingsStore(dir).get().sleepTimerSeconds, 90);
-  assert.deepStrictEqual(createSettingsStore(dir).get().wakeWords, DEFAULTS.wakeWords);
+  // An old settings file with wake words still loads; they're ignored.
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ sleepTimerSeconds: 30, wakeWords: ['cap'] }));
+  const old = createSettingsStore(dir).get();
+  assert.strictEqual(old.sleepTimerSeconds, 30);
+  assert.strictEqual('wakeWords' in old, false);
 });
 
 test('sanitize: mic selection', () => {
