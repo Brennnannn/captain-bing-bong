@@ -26,24 +26,17 @@
 
 const os = require('node:os');
 
-const SAMPLE_RATE = 16000;
+const { SAMPLE_RATE, RECOGNIZER, VAD } = require('./config');
+
 const HOP = 512; // Silero's window at 16 kHz; one VAD value per hop
 const FEATURE_DIM = 128;
 // Silence fed before inputFinished() so the last chunk and its right context
 // get encoded (same as scripts/nemotron-spike.js). Tune in Phase 7.
-const DEFAULT_TAIL_SEC = 1.2;
+const DEFAULT_TAIL_SEC = RECOGNIZER.tailSec;
 const LANGUAGE = 'en'; // never leave it unset: unset = auto-detect + a language tag in the text
 
-// Silero defaults. The streamer's endSilenceMs stays the source of truth for
-// ending an utterance, so sherpa's own hangover is kept short.
-const VAD_DEFAULTS = {
-  threshold: 0.5,
-  minSilenceDuration: 0.1,
-  minSpeechDuration: 0.1,
-  // sherpa forces a split (by raising the threshold) past this; keep it out
-  // of the way of the streamer's own long-utterance split.
-  maxSpeechDuration: 600,
-};
+// Silero defaults (see VAD in config.js); init.vad overrides them.
+const VAD_DEFAULTS = VAD;
 const VAD_BUFFER_SEC = 60; // sherpa grows it if a segment runs longer
 
 function defaultThreads() {

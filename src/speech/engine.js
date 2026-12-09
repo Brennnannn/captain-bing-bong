@@ -1,101 +1,114 @@
 'use strict';
 
-// whisper.cpp (via @fugood/whisper.node) + Silero VAD, behind the small
-// interface Streamer expects.
+// Nemotron streaming ASR + Silero VAD, behind the interface Streamer uses.
+// Inference runs in the speech worker (src/speech/worker.js, a utilityProcess)
+// because sherpa-onnx decodes synchronously; this is its main-process side.
+//
+//   const engine = await createEngine({ modelPaths });
+//   engine.hopSamples                  // 512 (one VAD value per hop)
+//   await engine.vadPush(chunk)        // -> number[], 1/0 per hop
+//   await engine.vadReset()
+//   engine.begin(id, preroll)          // open an utterance stream
+//   engine.feed(id, chunk)
+//   await engine.end(id)               // -> final text
+//   engine.cancel(id)
+//   engine.on('partial', ({ id, text }) => …)
+//   engine.on('error', (error) => …)   // worker crash, or an error no call owns
+//   engine.ready                       // false once the worker has died
+//   engine.variant                     // 'cpu'
+//   await engine.release()
+//
+// After a worker crash every call fails (or is a no-op, for the fire-and-forget
+// ones) and `ready` is false; the owner releases this engine and creates a new
+// one on the next activation.
 
+const { EventEmitter } = require('node:events');
 const { logger } = require('../typing/logger');
-const { SAMPLE_RATE, STREAM } = require('./config');
-const { cleanTranscript } = require('./text');
+const { WorkerClient } = require('./worker-client');
+const { RECOGNIZER, VAD } = require('./config');
 
-// GPU builds to try first, per platform. macOS's default build uses Metal;
-// on Windows/Linux the default build is CPU-only, so try Vulkan first.
-function variantsToTry() {
-  if (process.platform === 'darwin') return ['default'];
-  return ['vulkan', 'default'];
+const MODEL_KEYS = ['encoder', 'decoder', 'joiner', 'tokens', 'vad'];
+
+function logTo(level, message, meta) {
+  const fn = logger[level] || logger.info;
+  if (meta === undefined) fn.call(logger, message);
+  else fn.call(logger, message, meta);
 }
 
-// Large-v3-turbo repeats itself ("A. B. A. B.") when the encoder context is
-// shrunk to just fit the audio; ~2x the audio length was reliable in
-// testing. Shrinking it at all is what makes short windows fast.
-function audioCtxFor(samples) {
-  const ctx = Math.ceil(((samples / SAMPLE_RATE) * 100) / 64) * 64; // 50 ctx per second, x2
-  return Math.max(384, Math.min(1500, ctx));
-}
-
-async function createEngine({ whisperPath, vadPath }) {
-  const whisperNode = require('@fugood/whisper.node');
-
-  let whisper = null;
-  let variant = null;
-  let lastError = null;
-  for (const v of variantsToTry()) {
-    try {
-      whisper = await whisperNode.initWhisper({ filePath: whisperPath, useGpu: true }, v);
-      variant = v;
-      break;
-    } catch (error) {
-      lastError = error;
-      logger.warn('speech: whisper init failed for variant', { variant: v, error: String(error) });
-    }
+class Engine extends EventEmitter {
+  constructor(client, info) {
+    super();
+    this.client = client;
+    this.info = info;
+    this.variant = 'cpu';
+    this.hopSamples = info.hopSamples || 512;
+    this._onPartial = (p) => this.emit('partial', p);
+    // An 'error' event with no listener would throw in the main process.
+    this._onError = (error) => this.listenerCount('error') && this.emit('error', error);
+    client.on('partial', this._onPartial);
+    client.on('error', this._onError);
   }
-  if (!whisper) throw lastError || new Error('Could not load Whisper');
-  logger.info('speech: whisper loaded', { variant });
 
-  const vad = await whisperNode.initWhisperVad({ filePath: vadPath, nThreads: 1 }, variant);
-  let vadStream = await vad.createStream();
+  get ready() {
+    return this.client.ready;
+  }
 
-  return {
-    variant,
-    hopSamples: 512,
+  vadPush(chunk) {
+    return this.client.vadPush(chunk);
+  }
 
-    async vadPush(chunk) {
-      const probs = await vadStream.push(chunk);
-      return Array.from(probs || []);
-    },
+  async vadReset() {
+    this.client.vadReset();
+  }
 
-    async vadReset() {
-      await vadStream.reset();
-    },
+  begin(id, preroll) {
+    this.client.begin(id, preroll);
+  }
 
-    /** Transcribe Float32 16 kHz mono audio; returns cleaned text ('' for none). */
-    async transcribe(audio, { prompt = '' } = {}) {
-      const seconds = audio.length / SAMPLE_RATE;
-      const { promise } = whisper.transcribeData(audio, {
-        language: STREAM.language,
-        temperature: 0,
-        temperatureInc: 0, // no slow fallback re-decodes
-        singleSegment: true,
-        // Tunings from whisper.cpp's stream mode: never emit [MUSIC] / ♪ /
-        // (silence) style tokens or a blank first token, and treat decodes the
-        // model finds unlikely as silence rather than hallucinated text.
-        suppressNst: true,
-        suppressBlank: true,
-        noSpeechThold: 0.6,
-        maxTokens: Math.ceil(seconds * 6) + 16, // bounds decoder loops
-        audioCtx: audioCtxFor(audio.length),
-        prompt,
-      });
-      const result = await promise;
-      if (result.isAborted) return '';
-      const segments = result.segments || [];
-      // Drop decodes the model itself thinks are non-speech.
-      if (segments.length && segments.every((s) => (s.noSpeechProb ?? 0) > 0.6)) return '';
-      return cleanTranscript(result.result || '');
-    },
+  feed(id, chunk) {
+    this.client.feed(id, chunk);
+  }
 
-    async release() {
-      try {
-        await vadStream.release();
-      } catch {}
-      try {
-        await vad.release();
-      } catch {}
-      try {
-        await whisper.release();
-      } catch {}
-      vadStream = null;
-    },
-  };
+  end(id) {
+    return this.client.endWithStats(id).then((m) => {
+      if (m.stats) logger.debug('speech: utterance', { id, ...m.stats });
+      return m.text || '';
+    });
+  }
+
+  cancel(id) {
+    this.client.cancel(id);
+  }
+
+  async release() {
+    this.client.off('partial', this._onPartial);
+    this.client.off('error', this._onError);
+    await this.client.release();
+  }
 }
 
-module.exports = { createEngine, audioCtxFor };
+/**
+ * Start the speech worker and load the models.
+ * @param {object} opts
+ * @param {object} opts.modelPaths { encoder, decoder, joiner, tokens, vad }
+ * @param {WorkerClient} [opts.client] injected for tests
+ */
+async function createEngine({ modelPaths, client = null } = {}) {
+  for (const k of MODEL_KEYS) {
+    if (!modelPaths || !modelPaths[k]) throw new Error(`createEngine: modelPaths.${k} missing`);
+  }
+  client = client || new WorkerClient({ log: logTo });
+  const opts = { modelPaths, chunk: RECOGNIZER.chunkMs, tailSec: RECOGNIZER.tailSec, vad: { ...VAD } };
+  if (RECOGNIZER.numThreads > 0) opts.numThreads = RECOGNIZER.numThreads;
+  let info;
+  try {
+    info = await client.init(opts);
+  } catch (error) {
+    await client.release().catch(() => {});
+    throw error;
+  }
+  logger.info('speech: recognizer loaded', info);
+  return new Engine(client, info);
+}
+
+module.exports = { createEngine, Engine };

@@ -2,7 +2,7 @@
 
 Status: approved. Phase 0 done 2026-12-08: go, with the user's decisions
 below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 done
-2026-12-08 (results at the end). Phase 2 next.
+2026-12-08 (results at the end). Phase 2 done 2026-12-09. Phase 3 next.
 
 ## Goal
 
@@ -461,3 +461,34 @@ Silero VAD for Phase 5 (sherpa's export; downloaded to
 | File | URL | Bytes | SHA-256 |
 |---|---|---|---|
 | `silero_vad.onnx` | https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
+
+## Phase 2 results (2026-12-09)
+
+`src/speech/engine.js` is now the main-process wrapper over `WorkerClient`
+with the interface above (`hopSamples`, `vadPush`, `vadReset`, `begin`,
+`feed`, `end`, `cancel`, `partial` event, `variant: 'cpu'`, `release`), plus:
+
+- `createEngine({ modelPaths })` takes `{ encoder, decoder, joiner, tokens,
+  vad }`; if init fails it releases the worker before rethrowing.
+- `engine.on('error')` forwards worker crashes and errors with no owning
+  call; `engine.ready` turns false once the worker has died. Wiring that into
+  `index.js` (status `error`, drop the engine, reload on next activation)
+  is left to Phase 3, which rewrites the engine's call sites anyway.
+- `end()` resolves to the raw text (Phase 4 adds tag stripping and
+  `joinUtterance`); the worker's per-utterance stats are logged at debug.
+- `vadReset()` returns a Promise, since the streamer calls `.catch()` on it.
+- `config.js` gains `RECOGNIZER` (`chunkMs`, `numThreads` with 0 = worker
+  default, `tailSec`) and `VAD` (Silero's threshold, min silence/speech, max
+  speech). The worker reads its defaults from them; `STREAM.endSilenceMs`
+  still ends utterances.
+- Whisper's variant fallback and `audioCtxFor` are gone.
+
+The app does not run end to end between Phases 2 and 5: `index.js` still
+passes Whisper paths, the streamer still calls `transcribe`, and `MODELS`
+still lists Whisper. `scripts/whisper-clips.js` (Phase 0 tooling) used the
+old `createEngine().transcribe` and no longer works.
+
+Tests: `test/engine.test.js` (engine against a fake client); `npm test`
+55/55 and `npm run lint` pass. The Phase 1 smoke test, rerun after the worker
+moved to `config.js` defaults (Electron 39 dev, int8 560 ms): 20/20 clips
+match the reference, RTF 0.365, drain median 430 ms, and kill → re-init works.
