@@ -84,6 +84,7 @@
     "electron-updater": "^6.8.11",
     "get-windows": "^9.3.0",
     "koffi": "^2.16.4",
+    "sherpa-onnx-node": "2.0.3",
     "uiohook-napi": "^1.5.5"
   }
 }

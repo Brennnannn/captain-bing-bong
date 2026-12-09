@@ -1,6 +1,7 @@
 # Build plan: whisper.cpp → Nemotron 3.5 streaming ASR
 
-Status: approved, not started. Written 2026-12-08.
+Status: approved. Phase 0 done 2026-12-08: go, with the user's decisions
+below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 next.
 
 ## Goal
 
@@ -26,7 +27,10 @@ realtime on CPU), so we stop depending on Vulkan/Metal.
 | Runtime | `sherpa-onnx-node` (v2.0.3+) | Prebuilt for win-x64/ia32/arm64, darwin-x64/arm64, linux-x64/arm64. Streaming API: `OnlineRecognizer` / `OnlineStream`. Also provides Silero VAD (`Vad`). |
 | Process model | Inference in an Electron `utilityProcess` | sherpa-onnx's `decode()` is **synchronous**; in the main process it would freeze the tray and typing pipeline. |
 | Whisper | Removed entirely | No fallback engine. `@fugood/whisper.node` and its build excludes go. |
-| Default chunk size | 560 ms (`att_context_size` right context 6) | Provisional — Phase 0 confirms or changes it (see criteria there). |
+| Default chunk size | 560 ms (`att_context_size` right context 6) | Confirmed in Phase 0 (user accepted RTF ≈0.35 on the dev machine). |
+| Export | Official k2-fsa int8, 560 ms | `csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11`; files, sizes and hashes in Phase 0 results. |
+| Numbers | Spoken form, as the model emits it | No inverse text normalization ("four thirty pm", not "4:30 pm"). Decided 2026-12-08. |
+| Wake words | Removed | Wake only by hotkey (keyboard or mouse button). The sleep timer setting stays: after it runs out the app goes to standby (mic off, model kept loaded) and the hotkey wakes it. Decided 2026-12-08. |
 
 ## Open questions Phase 0 must answer
 
@@ -144,13 +148,13 @@ engine.release()
 
 `src/speech/streamer.js` keeps its external contract (`setMode`,
 `newSegment`, `pushAudio`, `flushed`, `idle`, events `edit` / `speech` /
-`wake-text` / `error`) so `index.js` and the typing side don't change.
+`error`) so the typing side doesn't change. `wake-text` and the wake mode go
+(see "Wake words removed" below).
 
 Keep:
 - VAD-bounded utterances, preroll, `minSpeechMs`, `endSilenceMs`.
 - `generation` stale-job guard and the serialized queue.
-- off / wake / listen modes; committing in-progress text when leaving
-  listen.
+- off / listen modes; committing in-progress text when leaving listen.
 - `emitText` + `diffTranscript` typing (partials are mostly append-only now,
   so edits get small).
 
@@ -165,15 +169,26 @@ Change:
   quietest recent hop, but implement it as end the current stream at the cut
   and begin a new one with the remainder. Simpler than today's
   re-slice-and-retranscribe.
-- Wake mode: stream the utterance's first `wakeWindowSec`; emit
-  `wake-text` from **partials** as well as the final, so waking can happen
-  mid-phrase (`controller.heardText` already tolerates repeats? verify in
-  `src/state.js`; dedupe in the streamer if not).
 
 Remove: `kickInterim`, `stepMs`, `lastInferredLen`, `inferring`,
-`promptText`, `promptChars`, `dropEcho`, `echoMaxSpeechMs`, `wakePrompt`
-prompt plumbing (keep `setWakeWords` — it feeds hotwords if Q4 says they
-work, else is a no-op).
+`promptText`, `promptChars`, `dropEcho`, `echoMaxSpeechMs`, `wakePrompt`,
+`setWakeWords`, the wake mode and `wakeWindowSec`.
+
+Wake words removed (decided after Phase 0; bare wake words at the start of
+a fresh stream decode to nothing):
+- `src/state.js`: `activated` becomes **standby**: mic off, model kept
+  loaded. The sleep timer moves awake → standby; the hotkey moves standby →
+  awake (instant, no reload). Otherwise the hotkey toggles as today: off →
+  awake, awake → off (unloads the model). Drop `heardText` and the
+  `findWakeWord` import.
+- `src/speech/index.js`: standby stops the mic and keeps the engine; drop
+  the `wake-text` handler and `setWakeWords` calls.
+- Delete `src/wake.js`. `src/settings.js`: drop `wakeWords` (ignore it if an
+  old settings file still has it). Keep `sleepTimerSeconds` (0 = never sleep).
+- `src/renderer/*`: remove the wake-word list UI; keep the sleep timer field.
+  `src/main.js`: the tray label for standby ("Asleep — press <hotkey> to wake"
+  instead of "say a wake word").
+- `config.js` `STREAM`: drop `wakeWindowSec`.
 
 ### Phase 4 — Text (≈0.5 day)
 
@@ -212,8 +227,10 @@ work, else is a no-op).
   Fake partials = one word per 0.5 s of loud audio fed so far, emitted on
   feed; final = same on `end`. Cover: partial typing, finalize commit,
   short-noise cancel, long-utterance cut, `newSegment` mid-utterance (stale
-  partials dropped), off mid-utterance, wake mode from partials, leaving
-  listen commits in-progress text.
+  partials dropped), off mid-utterance, leaving listen commits in-progress
+  text.
+- `test/state.test.js`: standby transitions (timer → standby, hotkey from
+  standby → awake, off unloads); remove wake-word cases.
 - `test/text.test.js` (new): `joinUtterance` cases, tag stripping.
 - Worker protocol: unit-test the main-side client against a fake worker
   (a `MessagePort` pair), not the real model.
@@ -221,7 +238,8 @@ work, else is a no-op).
 
 ### Phase 7 — Integration and cross-platform (≈0.5–1 day)
 
-- Real use on Windows (dev machine): dictate into a few apps, wake/sleep,
+- Real use on Windows (dev machine): dictate into a few apps, hotkey
+  wake/standby, sleep timer,
   focus switches, mic switch, turn off mid-utterance.
 - Tune `numThreads`, chunk, `endSilenceMs` (likely shorter now).
 - `npm run pack` / `npm run dist`: installer size, first-run download, model
@@ -247,3 +265,145 @@ work, else is a no-op).
   `sherpa-onnx-node`: `streaming-asr.js`, `vad.js`, `types.js`)
 - Community ONNX export + CPU numbers:
   https://github.com/codavidgarcia/nemotron-3.5-asr-streaming-onnx
+
+## Phase 0 results (2026-12-08)
+
+**Verdict: go, with the user's decisions (2026-12-08).** As specified,
+three criteria were missed (WER, RTF at the chosen chunk, bare wake words);
+Q5 passed. The user then decided: (1) accept spoken-form numbers, which is
+what the WER gap mostly is (excluding the two number clips Nemotron is on
+par with whisper); (2) accept 560 ms int8 at RTF ≈0.35; (3) remove wake
+words and wake by hotkey only. With those, the migration goes ahead from Phase 1
+with the int8 560 ms export below. The plan's Decisions table and Phases 3,
+6 and 7 are updated to match. The measurements and the original options are
+kept below for reference.
+
+Setup: dev machine Ryzen 7 1700 (8C/16T, Zen 1, AVX2, no VNNI), Windows 10,
+`sherpa-onnx-node` 2.0.3 (bundled onnxruntime 1.28.2, CPU only), 4 threads,
+recognizer warmed up, greedy search unless noted. Clips: 20 dictation clips
+recorded through the app's own capture pipeline (C920, 16 kHz), 78 s and 220
+reference words, kept in `D:\cbb-scratch\clips` (outside the repo). WER is
+normalized: case- and punctuation-insensitive, with number words 0–90 equal
+to digits (`scripts/wer.js`). Whisper is today's engine, large-v3-turbo q5_0
+on the GPU via Vulkan, transcribing each whole clip with no prompt.
+
+### Q1: Export
+
+| Export | Kind | Encoder size | WER | WER excl. 06/07* | RTF @ clips |
+|---|---|---|---|---|---|
+| whisper (today) | – | 574 MB | **13.6%** | 12.8% | 0.10 (GPU) |
+| `csukuangfj2/…-560ms-int8-2026-06-11` | ORT dynamic int8 (MatMulInteger/ConvInteger) | 658 MB | 24.1% | **12.2%** | 0.338 |
+| same, fp32 (`…-560ms-2026-06-11`) | reference | 2.5 GB | 26.8% | 14.8% | 0.401 |
+| own int4, MatMulNBits block 32, acc 4 | weight-only | 683 MB | 36.4% | 28.1% | 0.376 |
+
+\*Clips 06 and 07 are dense with numbers (see "Numbers" below).
+
+- The official k2-fsa int8 export is the only int8 that loads in sherpa's
+  `OnlineRecognizer`. It **is** the integer-only kernel type the plan
+  warned about, but on our clips it is no worse than fp32: 220 words is
+  too few to separate them. There is no int4 sherpa export. Our own int4
+  (onnxruntime `MatMulNBits`, recipe in `D:\cbb-scratch\quantize.py`) is
+  much worse (+16 pt) and no faster on Zen 1, so it is rejected.
+- Candidate if we go ahead: `csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11`
+  (public, rev `ab43d895f5985b1bbab8b6eac8607fcdc05343f3`; also in the k2-fsa
+  GitHub `asr-models` release):
+
+  | File | Bytes | SHA-256 |
+  |---|---|---|
+  | encoder.int8.onnx | 657601403 | 012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68 |
+  | decoder.int8.onnx | 14978075 | 19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0 |
+  | joiner.int8.onnx | 9504438 | 4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce |
+  | tokens.txt | 131440 | 729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a |
+
+  URL pattern: `https://huggingface.co/csukuangfj2/<repo>/resolve/main/<file>`.
+  The 160 and 1120 ms int8 repos share the decoder, joiner and tokens; their
+  encoders are `e1b39e5e…aebd4` (160 ms) and `2fff2166…f772` (1120 ms).
+- Avoid the `apbaxel/…-int8` mirror: it has the same bytes, but its README's
+  "license" text is wrong (it describes a 35B language model).
+
+### Q2: Chunk size
+
+| Chunk (int8) | WER | WER excl. 06/07 | RTF, greedy | RTF, hotword beam | First partial after onset |
+|---|---|---|---|---|---|
+| 160 ms | 25.5% | 17.3% | 0.90 | – | ≈0.5 s |
+| 560 ms | 24.1% | 12.2% | 0.34–0.36 | 0.39–0.43 | ≈0.7 s |
+| 1120 ms | 25.9% | 17.9% | 0.22–0.25 | 0.32 | ≈1.3 s |
+
+RTF is wall-clock accept+decode time divided by audio time (38 s
+synthetic clip and the 78 s clip set). Per-chunk cost is mostly fixed
+overhead (~170 ms per 560 ms encoder call), so 8 threads don't help and fp32
+is no faster. **No chunk meets the rule:** 560 ms is the most accurate but
+RTF 0.34 > 0.3. 1120 ms passes RTF but is 5.7 pt worse (excl. numbers). 160
+ms barely keeps up with live speech.
+
+### Q3: Accuracy vs. whisper
+
+- Overall: Nemotron int8 560 ms 24.1% vs whisper 13.6%, **≈10 pt worse →
+  misses the ≤1 pt criterion.**
+- Excluding the two number clips: 12.2% vs 12.8%, on par. Names,
+  run-ons, tech words and questions are about equal. Each engine has its
+  own slips (whisper "Send git", "Praia/Jochlin"; Nemotron "Pria/Joquen",
+  "micro" for "microphone").
+- **Numbers:** Nemotron emits spoken form, e.g. "one thousand two hundred
+  forty nine dollars fifty cents", "four thirty pm", "March third twenty
+  twenty seven". Whisper writes "$1,249.50", "4.30pm", "March 3rd, 2027".
+  Those two clips alone are 29 of Nemotron's 53 errors. On 07 it also
+  looped once: "five five five five five … oh one four two" (12× "five").
+- Punctuation: commas and mid-sentence periods are good. The **final
+  period/question mark is usually missing**, and the ending of the last
+  word is sometimes clipped. Capitalization is good.
+- The English-only `nemotron-speech-streaming-en-0.6b` reference was not
+  run (the plan only calls for it if 3.5's English is clearly worse; on
+  non-number clips it isn't).
+
+### Q4: Wake words
+
+- sherpa hotwords **do work** with this NeMo transducer
+  (`modified_beam_search` + `hotwordsFile`). The file must be
+  pre-tokenized, because the export has no `bpe.vocab`; the spike's
+  `--wake` does this. Score 3 visibly biases output; 6 hallucinates.
+  Hotwords are per recognizer: the Node API has no per-stream hotwords,
+  so changing wake words means rebuilding the recognizer (~2.5 s). Beam
+  search costs about +0.07 RTF.
+- Hit rate on the 8 wake clips (false wakes on 12 non-wake clips: 0 for
+  every row): whisper with the wake prompt 4/8; Nemotron greedy 4/8;
+  hotwords score 2.5: 5/8.
+- **Blocking problem:** a stream that *starts* with a bare wake word
+  outputs nothing. "Bing bong.", "Cap.", "Bing bong ×3" all decode to ''
+  in every config (int8/fp32, 560/1120 ms, greedy/beam/hotwords, lang
+  en/auto, with 1 s lead-in silence). The same audio placed after "Okay,
+  sounds good" in one stream *is* recognized ("bing", "cap"). The
+  first-word drop also shows on longer clips with int8 ("Bing bong, are you
+  listening" → "Bong, are you listening"). Per-utterance fresh streams (the
+  Phase 3 design) would make bare wake words unreliable.
+
+### Q5: Native module in utilityProcess: passes
+
+- Decodes in an Electron 39 `utilityProcess` in dev (RTF 0.370) and in a
+  packed build (electron-builder `--dir`, the same as `npm run pack`, via a
+  scratch config with the spike as `main` and
+  `asarUnpack: node_modules/sherpa-onnx-*/**`): RTF 0.359, load 2.6 s. The
+  DLLs next to the addon load fine from `app.asar.unpacked`.
+- Gotcha for Phase 1: Electron forbids external (off-heap) buffers. Call
+  `readWave(f, false)` and pass `enableExternalBuffer=false` to `Vad.front()`.
+
+### Decisions needed (any one changes the plan)
+
+1. **Numbers.** Nemotron has no inverse text normalization. Options:
+   (a) accept spoken-form numbers; (b) add English ITN, either our own
+   rules in JS (risky) or sherpa `ruleFsts` with an English ITN FST built
+   from NeMo's grammars (extra build work); (c) don't migrate.
+2. **Speed vs. chunk.** On this CPU 560 ms runs at RTF ≈0.35, which is real
+   time with ~3× headroom but over the 0.3 bar. Either accept 560 ms at
+   ~0.35, take 1120 ms (+5.7 pt WER, ~0.6 s more latency), or treat the dev
+   machine as below target spec.
+3. **Wake words.** Either keep one long-lived stream in wake mode (so wake
+   words get context; needs a spike), add sherpa's separate
+   `KeywordSpotter` with a small English KWS model (a new model and
+   download), or require a lead-in phrase. Plain hotwords alone don't fix
+   bare "bing bong"/"cap".
+
+Spike tooling (kept): `scripts/nemotron-spike.js` (`--wake`, `--lead`,
+`--clips`, `--quant`, `--beam`), `scripts/wer.js`,
+`scripts/whisper-clips.js`, `scripts/record-clips.js`. Raw outputs are in
+`D:\cbb-scratch\results`.
