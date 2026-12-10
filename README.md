@@ -34,7 +34,8 @@ Settings save as you change them, to `settings.json` in the app's user-data fold
 ## TODO
 
 1. Integrate UI package
-2. Finalize artifacts
+2. Release artifacts: build and publish the Windows installer as a GitHub Release, so there's one URL to send people that downloads the `.exe`.
+3. Windows only: macOS and Linux already have built-in dictation, and this is a personal project, so remove the macOS/Linux code (nut.js and xdotool/wtype typing, macOS tray templates and permissions, Linux tray quirks, mac/linux build targets) and unify on the Windows path.
 
 ## License
 

@@ -5,7 +5,8 @@ below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 done
 2026-12-08 (results at the end). Phase 2 done 2026-12-09. Phase 3 done 2026-12-09 with the
 recommended answers to Q1–Q3 (results at the end). Phase 4 done 2026-12-09
 (scope changed: pass-through text plus hunk edits; see results). Phase 5 done
-2026-12-09; standby folded into Off the same day (see Phase 5 results). Phase 6 next.
+2026-12-09; standby folded into Off the same day (see Phase 5 results). Phase 6 done 2026-12-09 (test gaps), plus the
+getItOut Windows typing port pulled into Phase 7. Phase 7 integration next.
 
 ## Goal
 
@@ -456,6 +457,10 @@ Revised with the user on 2026-12-09:
 
 ### Phase 7 — Integration and cross-platform (≈0.5–1 day)
 
+- Done early: Windows typing ported from getItOut (batched real keys with
+  a unicode fallback; see "Phase 7 typing port" at the end). Still needs a
+  real try in Notepad and a browser field.
+
 - Real use on Windows (dev machine): dictate into a few apps, hotkey
   wake/standby, sleep timer,
   focus switches, mic switch, turn off mid-utterance.
@@ -886,3 +891,66 @@ the "Wake up / Turn off" tray items, the `--standby` CSS colour and
 `assets/tray-standby*` (the one-eyed `active.png` source art is kept but
 unused). Turning off still drops an utterance in progress; the timer only
 fires after a stretch without speech, so nothing is in progress then.
+
+## Phase 6 results (2026-12-09)
+
+Kept brief: only the gaps. node --test, fakes only, no real model.
+
+- `test/speech-service.test.js`: `SpeechService` with the engine, models,
+  mic, streamer, typing and logger modules swapped in `require.cache` (no
+  production change). Covers off → awake → off → awake loading the engine
+  once and keeping it while off (mic stopped, typing session stopped,
+  streamer `off`, status idle); a worker crash (`error` while
+  `!engine.ready`) → error status, off, engine released and dropped, next
+  activation loads a fresh one; an error while ready is only logged; off
+  during the download ends off (model loaded, mic and typing never
+  started); off and on again during the load ends awake, loaded once.
+- `test/play.test.js`: `playPlan` over a two-hunk `planEdit` plays exactly
+  left 9 / backspace 1 / left 22 / backspace 2 / type "y're" / right 31; an
+  abort after the first fix sends nothing more (no Right presses home); an
+  abort during typing skips the restore.
+- `npm test`: 75 pass. `npm run lint` green.
+
+## Phase 7 typing port (2026-12-09)
+
+`src/typing/windows.js` now follows getItOut
+`apps/desktop/src/main/pipeline/input-to-windows.ts` (branch
+`wip/pairing-and-arrow-diff`), keeping our structure (`playEditWindows(plan,
+shouldAbort)` → `playPlan` → `{ aborted }`, lazy koffi/user32).
+
+- Real virtual keys: the focused window's layout
+  (`GetForegroundWindow` → `GetWindowThreadProcessId` → `GetKeyboardLayout`,
+  once per plan) and `VkKeyScanExW` per character, cached per plan. Plain
+  and Shift keys count; anything with Ctrl/Alt (AltGr) or other modifier
+  bits doesn't. Dead keys don't either: unlike getItOut, which only
+  documents that, we check `MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR)`'s
+  dead-key bit, since typing one would silently swallow the character.
+- `splitInsertRuns`: maximal runs of layout keys go out as one batched
+  `SendInput` (each shifted key wrapped in Shift down/up); characters the
+  layout can't type (é/€ behind AltGr, smart quotes, emoji) use the existing
+  paced `KEYEVENTF_UNICODE` path, one call per keydown/keyup, 15 ms apart.
+  Surrogate halves never resolve, so pairs stay together.
+- Settle delay `40 ms + 1 ms × events` after every batch (key runs,
+  arrows, backspace), replacing the fixed 40 ms. Left/Right keep the
+  extended-key flag; `shouldAbort` is checked between runs and before
+  every unicode character.
+- `playEditWindows` takes an optional third argument (the user32
+  bindings) so tests pass a fake. `test/windows-typing.test.js` covers the
+  resolver, run splitting, Shift-wrapped events, arrow/backspace flags, the
+  delay, a full plan's SendInput calls and an abort mid-unicode run.
+- Checked the real bindings load and resolve on this machine's layout
+  without sending input (`a` plain, `A`/`!` Shift, `é`/`€` AltGr →
+  fallback).
+- Real use (user, 2026-12-09): types fast and well enough to dictate into
+  a chat; batched runs make text land in visible chunks. Model quirks seen
+  ("obviously" heard as "so", weak capitalization/punctuation) are left as
+  stock behaviour.
+- Inserted text is paced one key per `SendInput`, 10 ms apart
+  (`KEY_PACE_MS`), for a smooth typing look; backspace and arrow runs stay
+  batched. getItOut batched key runs too; the user tried pacing and chose
+  it (2026-12-09), so the batched mode was removed.
+- Review notes, not acted on (the user's own use, mouse-button hotkey):
+  physically held Ctrl/Alt/Win turns real keys into shortcuts, and a tab
+  character would be typed as a real Tab, which the focus guard treats as
+  a focus change.
+
