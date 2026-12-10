@@ -24,7 +24,7 @@ test('activate starts awake; toggle turns off', () => {
   assert.deepStrictEqual(seen, ['awake', 'off']);
 });
 
-test('sleeps to standby after the timer; speech pushes it back; the hotkey wakes', (t) => {
+test('turns off after the timer; speech pushes it back; the hotkey turns it on again', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { c, seen } = make({ sleepTimerSeconds: 10 });
   c.activate();
@@ -33,16 +33,19 @@ test('sleeps to standby after the timer; speech pushes it back; the hotkey wakes
   t.mock.timers.tick(9000);
   assert.strictEqual(c.state, STATES.AWAKE, 'speech reset the timer');
   t.mock.timers.tick(1000);
-  assert.strictEqual(c.state, STATES.STANDBY);
-  c.noteSpeech(); // no effect in standby
-  assert.strictEqual(c.state, STATES.STANDBY);
+  assert.strictEqual(c.state, STATES.OFF);
+  c.noteSpeech(); // no effect when off
+  t.mock.timers.tick(10 ** 6);
+  assert.strictEqual(c.state, STATES.OFF);
   c.toggle(); // the hotkey
   assert.strictEqual(c.state, STATES.AWAKE);
   t.mock.timers.tick(10000);
-  assert.strictEqual(c.state, STATES.STANDBY, 'the timer runs again after waking');
-  c.wake();
-  assert.strictEqual(c.state, STATES.AWAKE);
-  assert.deepStrictEqual(seen, ['awake', 'standby', 'awake', 'standby', 'awake']);
+  assert.strictEqual(c.state, STATES.OFF, 'the timer runs again after turning on');
+  assert.deepStrictEqual(seen, ['awake', 'off', 'awake', 'off']);
+});
+
+test('only two states', () => {
+  assert.deepStrictEqual(Object.values(STATES).sort(), ['awake', 'off']);
 });
 
 test('sleep timer 0 never sleeps', (t) => {
@@ -53,18 +56,17 @@ test('sleep timer 0 never sleeps', (t) => {
   assert.strictEqual(c.state, STATES.AWAKE);
 });
 
-test('deactivating from standby turns off; wake() does nothing when off or awake', (t) => {
+test('deactivating clears the timer', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { c } = make({ sleepTimerSeconds: 5 });
-  c.wake();
-  assert.strictEqual(c.state, STATES.OFF);
+  const { c, seen } = make({ sleepTimerSeconds: 5 });
   c.activate();
-  t.mock.timers.tick(5000);
-  assert.strictEqual(c.state, STATES.STANDBY);
   c.deactivate();
+  c.activate();
+  t.mock.timers.tick(4000);
+  assert.strictEqual(c.state, STATES.AWAKE, 'the first timer was cleared');
+  t.mock.timers.tick(1000);
   assert.strictEqual(c.state, STATES.OFF);
-  t.mock.timers.tick(10 ** 6);
-  assert.strictEqual(c.state, STATES.OFF, 'no timer left behind');
+  assert.deepStrictEqual(seen, ['awake', 'off', 'awake', 'off']);
 });
 
 test('settings sanitize and persist', () => {

@@ -30,10 +30,11 @@
       "src/**/*",
       "assets/**/*",
       "!assets/source/**",
-      "package.json",
-      "!node_modules/@fugood/node-whisper-*-cuda/**",
-      "!node_modules/@fugood/node-whisper-wasm/**",
-      "!node_modules/@fugood/whisper.node/src/**"
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.txt" },
+      { "from": "LICENSE", "to": "LICENSE.txt" }
     ],
     "mac": {
       "category": "public.app-category.utilities",
@@ -72,13 +73,12 @@
       "category": "Utility"
     },
     "asarUnpack": [
-      "node_modules/@fugood/node-whisper-*/**",
+      "node_modules/sherpa-onnx-*/**",
       "node_modules/koffi/**",
       "node_modules/uiohook-napi/**"
     ]
   },
   "dependencies": {
-    "@fugood/whisper.node": "1.2.0-rc.3",
     "@nut-tree-fork/nut-js": "^4.2.6",
     "electron-log": "^5.4.4",
     "electron-updater": "^6.8.11",

@@ -9,8 +9,8 @@ const path = require('node:path');
 const DEFAULTS = Object.freeze({
   // Electron accelerator syntax.
   hotkey: 'CommandOrControl+Shift+Space',
-  // Seconds without speech, while awake, before going to standby (the
-  // hotkey wakes it). 0 = never sleep.
+  // Seconds without speech, while awake, before it turns itself off.
+  // 0 = never.
   sleepTimerSeconds: 60,
   // Microphone to capture from. '' = the system default. The label is kept
   // too: device ids can change between launches or when a mic is re-plugged,

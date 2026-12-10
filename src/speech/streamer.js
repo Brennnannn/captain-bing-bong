@@ -11,8 +11,7 @@
 //   - When the utterance ends (silence) or runs too long, the stream is
 //     finished and its final text committed ("edit" with isFinal = true).
 //
-// Modes: 'listen' (awake: type), 'standby' (asleep: the mic is off, audio is
-// ignored, but spacing context is kept for when it wakes) and 'off'.
+// Modes: 'listen' (awake: type) and 'off'.
 //
 // The engine is injected so this logic is testable without a model:
 //   engine.hopSamples                       512 (one VAD value per hop)
@@ -72,28 +71,19 @@ class Streamer extends EventEmitter {
     this.lastSpeechSample = -Infinity;
   }
 
-  /** 'listen' (awake: type), 'standby' (asleep: keep spacing, ignore audio) or 'off'. */
+  /** 'listen' (awake: type) or 'off'. */
   setMode(mode) {
     if (mode === this.mode) return;
-    // Leaving listen: commit what's in progress, unless turning off (that's
-    // deliberate: drop it).
-    if (this.utt) {
-      if (mode === 'off') this.cancelUtterance();
-      else this.finalize();
-    }
+    // Turning off drops the utterance in progress: it's deliberate (the
+    // sleep timer only fires after a stretch without speech).
+    if (this.utt && mode === 'off') this.cancelUtterance();
     this.mode = mode;
     if (mode === 'off') {
       this.generation++;
       this.reset();
       this.engine.vadReset().catch(() => {});
-    } else if (mode === 'standby') {
-      // The mic stops: there will be a gap in the audio.
-      this.resetCapture();
-      this.engine.vadReset().catch(() => {});
     }
-    // Spacing context (`committed`) survives standby → listen: you're
-    // usually still in the same text field. It resets only on newSegment()
-    // (focus moved) or off.
+    // Spacing context (`committed`) resets on newSegment() (focus moved) or off.
   }
 
   /**
@@ -139,7 +129,7 @@ class Streamer extends EventEmitter {
 
   async process(chunk) {
     const probs = await this.engine.vadPush(chunk);
-    if (this.mode !== 'listen') return; // went to standby/off while the VAD ran
+    if (this.mode !== 'listen') return; // turned off while the VAD ran
     this.total += chunk.length;
 
     if (this.utt) this.feed(chunk);

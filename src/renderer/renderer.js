@@ -186,8 +186,8 @@ function render(next) {
   snap = next;
   document.body.dataset.state = snap.state;
   $('stateLabel').textContent = snap.stateLabel;
-  // Same as the hotkey: off → awake, standby → awake, awake → off.
-  $('toggle').textContent = { off: 'Activate', standby: 'Wake up', awake: 'Deactivate' }[snap.state] || 'Activate';
+  // Same as the hotkey: off ↔ awake.
+  $('toggle').textContent = snap.state === 'awake' ? 'Deactivate' : 'Activate';
   $('toggle').classList.toggle('danger', snap.state === 'awake');
   if (document.activeElement !== $('sleep')) $('sleep').value = snap.settings.sleepTimerSeconds;
   renderSpeech(snap.speech);

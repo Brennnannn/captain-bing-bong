@@ -5,7 +5,7 @@
 //
 // In getitout the "segment" handshake went to the phone over WebSocket.
 // Here it's a callback (setSegmentRequester) for whatever produces text —
-// e.g. the local Whisper transcriber — and that producer confirms the new
+// e.g. the speech streamer — and that producer confirms the new
 // segment by sending an edit with isFinal = true (or calling confirmSegment).
 
 const { logger } = require('./logger');

@@ -38,7 +38,7 @@ Start-Sleep 15
 $proc = Get-Process 'Captain Bing Bong' -ErrorAction SilentlyContinue
 Note "Running after 15s: $([bool]$proc) ($(@($proc).Count) processes)"
 $userData = Join-Path $env:APPDATA 'Captain Bing Bong'
-$model = Join-Path $userData 'models\ggml-large-v3-turbo-q5_0.bin'
+$model = Join-Path $userData 'models\nemotron-3.5-560ms-int8\encoder.int8.onnx'
 
 # 4. Wait for the download (up to 30 min), noting progress every minute.
 $t = Get-Date
@@ -50,7 +50,7 @@ while (-not (Test-Path $model) -and ((Get-Date) - $t).TotalMinutes -lt 30) {
 }
 if (Test-Path $model) { Note "Model downloaded in $([int]((Get-Date) - $t).TotalMinutes) min" } else { Note 'FAIL: model not downloaded' }
 
-# 5. Activate with the default hotkey (Ctrl+Shift+Space) and give Whisper time to load.
+# 5. Activate with the default hotkey (Ctrl+Shift+Space) and give the speech model time to load.
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class Keys {
@@ -66,7 +66,7 @@ Note 'Pressed Ctrl+Shift+Space'
 Start-Sleep 90
 $log = Join-Path $userData 'logs\main.log'
 if (Test-Path $log) {
-  $loaded = Select-String -Path $log -Pattern 'whisper loaded|whisper init failed|mic: capturing|mic: failed|speech: sync failed|state change' | ForEach-Object { $_.Line }
+  $loaded = Select-String -Path $log -Pattern 'recognizer loaded|engine stopped|mic: capturing|mic: failed|speech: sync failed|state change' | ForEach-Object { $_.Line }
   Note "Log highlights:`r`n  $($loaded -join "`r`n  ")"
 } else { Note 'No app log found' }
 Note "Running after activation: $([bool](Get-Process 'Captain Bing Bong' -ErrorAction SilentlyContinue))"

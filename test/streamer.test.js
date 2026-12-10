@@ -236,26 +236,23 @@ test('off mid-utterance cancels it and stops everything', async () => {
   assert.ok(edits.every((e) => !e.isFinal));
 });
 
-test('standby commits the utterance in progress and ignores audio', async () => {
-  const { s, engine, edits } = setup({ endDelayMs: 20 });
+test('off ignores audio; on again starts with fresh spacing', async () => {
+  const { s, engine, edits } = setup();
   s.setMode('listen');
-  await feed(s, speech(1.5));
-  s.setMode('standby');
-  await s.flushed();
-  assert.strictEqual(typedText(edits), 'w1 w2 w3');
-  assert.ok(edits.at(-1).isFinal);
   await feed(s, concat(speech(1), silence(1)));
-  assert.strictEqual(engine.ops('begin').length, 1, 'no new stream in standby');
+  s.setMode('off');
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(engine.ops('begin').length, 1, 'no new stream while off');
+  s.setMode('listen');
+  const mark = edits.length;
+  await feed(s, concat(speech(1), silence(1)));
+  assert.strictEqual(typedText(edits.slice(mark)), 'w1 w2', 'no leading space after off');
 });
 
-test('standby then listen keeps spacing; a focus change resets it', async () => {
+test('a focus change resets spacing', async () => {
   const { s, edits } = setup();
   s.setMode('listen');
   await feed(s, concat(speech(1), silence(1)));
-  s.setMode('standby');
-  s.setMode('listen');
-  await feed(s, concat(speech(1), silence(1)));
-  assert.strictEqual(typedText(edits), 'w1 w2 w1 w2');
   s.newSegment();
   const mark = edits.length;
   await feed(s, concat(speech(1), silence(1)));

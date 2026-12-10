@@ -2,10 +2,10 @@
 
     python scripts/build-icons.py      (needs Pillow: pip install pillow)
 
-Source art is black line work on white, all three drawn on the same circle:
+Source art is black line work on white, drawn on the same circle:
   logo.png     full face: app icon, popover logo, tray while awake (listening)
-  active.png   one eye:   tray in standby (asleep; the hotkey wakes it)
   dormant.png  empty:     tray while off
+(active.png, the one-eyed face, is no longer used.)
 
 Outputs, in assets/:
   icon.png                     512 px app icon (white disc, transparent outside)
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets" / "source"
 OUT = ROOT / "assets"
 
-STATES = {"awake": "logo", "standby": "active", "off": "dormant"}
+STATES = {"awake": "logo", "off": "dormant"}
 
 # Thicken the source strokes (~30 px at 1254 px) so they come out at roughly
 # this many pixels wide once shrunk to the target size.

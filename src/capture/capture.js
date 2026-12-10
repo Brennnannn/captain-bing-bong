@@ -8,7 +8,7 @@ let activeId = ''; // the device actually opened ('' = system default)
 
 const AUDIO = {
   channelCount: 1,
-  // Whisper does better on natural audio; keep only noise suppression.
+  // Speech recognition does better on natural audio; keep only noise suppression.
   echoCancellation: false,
   autoGainControl: true,
   noiseSuppression: true,

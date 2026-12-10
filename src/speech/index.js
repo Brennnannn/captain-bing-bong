@@ -2,9 +2,10 @@
 
 // Ties mic capture → Streamer (VAD + Nemotron, via the speech worker) →
 // typing, driven by the app state:
-//   off       mic off, model unloaded
-//   standby   mic off, model kept loaded (the hotkey wakes it at once)
-//   awake     mic on, streaming transcription into the focused app
+//   off     mic off, not typing. The model is loaded on first use and then
+//           kept loaded while off (until quit or a worker crash), so
+//           turning on again is instant.
+//   awake   mic on, streaming transcription into the focused app
 
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
@@ -60,13 +61,6 @@ class SpeechService extends EventEmitter {
       this.mic.stop();
       if (typing.isSessionActive()) typing.stopSession();
       if (this.streamer) this.streamer.setMode('off');
-      if (this.engine) {
-        if (this.streamer) await this.streamer.idle();
-        await this.engine.release();
-        this.engine = null;
-        this.streamer = null;
-        logger.info('speech: model unloaded');
-      }
       if (this.status.phase !== 'error') this.setStatus({ phase: 'idle' });
       return;
     }
@@ -77,18 +71,8 @@ class SpeechService extends EventEmitter {
       if (this.controller.state !== state) return this.apply();
     }
 
-    // The typing session (and its focus tracking) runs whenever we're on,
-    // standby included: only 'listen' mode emits text, but focus changes
-    // during standby still need to reset spacing for the next field. It also
-    // means the final text of an utterance cut short by standby still gets
-    // typed.
     if (!typing.isSessionActive()) {
       await typing.startSession({ onSegmentRequested: () => this.streamer && this.streamer.newSegment() });
-    }
-    if (state === STATES.STANDBY) {
-      this.mic.stop();
-      this.streamer.setMode('standby'); // commits the utterance in progress
-      return;
     }
     this.streamer.setMode('listen');
     await this.mic.start();
@@ -168,6 +152,10 @@ class SpeechService extends EventEmitter {
       return;
     }
     logger.error('speech: engine stopped', error);
+    // Drop the dead engine so the next activation loads a fresh one.
+    this.engine = null;
+    this.streamer = null;
+    engine.release().catch(() => {});
     this.setStatus({ phase: 'error', message: 'The speech engine stopped unexpectedly. Turn it on again to restart.' });
     this.controller.deactivate();
   }

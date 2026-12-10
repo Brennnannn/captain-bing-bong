@@ -8,7 +8,6 @@
   --danger: #d6453d;
   --border: rgba(0, 0, 0, 0.1);
   --off: #9a9ea8;
-  --standby: #2f6fed;
   --awake: #e0a400;
 }
 
@@ -19,7 +18,6 @@
     --muted: #9a9ea8;
     --field: #2a2b31;
     --border: rgba(255, 255, 255, 0.1);
-    --standby: #6d9bff;
     --awake: #f5be28;
   }
 }
@@ -58,7 +56,6 @@ h1 { margin: 0; font-size: 15px; }
 
 .status { margin: 2px 0 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
-[data-state="standby"] .dot { background: var(--standby); }
 [data-state="awake"] .dot { background: var(--awake); box-shadow: 0 0 0 3px color-mix(in srgb, var(--awake) 30%, transparent); }
 
 .settings {

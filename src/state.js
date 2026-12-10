@@ -1,23 +1,20 @@
 'use strict';
 
-// The app's on/off/standby state machine.
+// The app's on/off state machine.
 //
-//   off     → awake    activate, or the hotkey
-//   awake   → standby  no speech for the sleep timer
-//   standby → awake    the hotkey (instant: the model stays loaded)
-//   awake   → off      deactivate, or the hotkey
-//   standby → off      deactivate
+//   off   → awake  activate, or the hotkey
+//   awake → off    deactivate, the hotkey, or no speech for the sleep timer
 //
-//   off:     not listening; the speech model is unloaded.
-//   standby: asleep: mic off, model kept loaded, so the hotkey wakes it at once.
-//   awake:   listening and typing what you say.
+//   off:   not listening, mic off. Once loaded, the speech model stays
+//          loaded while off (SpeechService), so turning on is instant.
+//   awake: listening and typing what you say.
 //
 // The speech engine reports activity via noteSpeech() (resets the sleep
 // timer).
 
 const { EventEmitter } = require('node:events');
 
-const STATES = Object.freeze({ OFF: 'off', STANDBY: 'standby', AWAKE: 'awake' });
+const STATES = Object.freeze({ OFF: 'off', AWAKE: 'awake' });
 
 class StateController extends EventEmitter {
   constructor({ getSettings }) {
@@ -41,15 +38,10 @@ class StateController extends EventEmitter {
     this.setState(STATES.OFF);
   }
 
-  /** Wake from standby. */
-  wake() {
-    if (this.state === STATES.STANDBY) this.setState(STATES.AWAKE);
-  }
-
-  /** The hotkey: off → awake, standby → awake, awake → off. */
+  /** The hotkey: off ↔ awake. */
   toggle() {
-    if (this.state === STATES.AWAKE) this.deactivate();
-    else this.setState(STATES.AWAKE);
+    if (this.isOn) this.deactivate();
+    else this.activate();
   }
 
   /** Speech was heard while awake: push the sleep deadline back. */
@@ -75,7 +67,7 @@ class StateController extends EventEmitter {
     this.clearSleepTimer();
     const secs = this.getSettings().sleepTimerSeconds;
     if (!secs) return; // 0 = never sleep
-    this.sleepTimer = setTimeout(() => this.setState(STATES.STANDBY), secs * 1000);
+    this.sleepTimer = setTimeout(() => this.setState(STATES.OFF), secs * 1000);
     if (this.sleepTimer.unref) this.sleepTimer.unref();
   }
 

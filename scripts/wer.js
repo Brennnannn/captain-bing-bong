@@ -6,7 +6,7 @@
 //
 // <clipsDir>/refs.txt holds one reference per line: `<name>.wav<TAB>text`
 // (or `<name>.wav  text`). Each hyp.json is { "<name>.wav": "text", ... } as
-// written by nemotron-spike.js --clips / whisper-clips.js.
+// written by nemotron-spike.js --clips.
 
 const fs = require('node:fs');
 const path = require('node:path');

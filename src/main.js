@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, globalShortcut, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, globalShortcut, Notification, shell } = require('electron');
 const path = require('node:path');
 const typing = require('./typing');
 const { logger } = require('./typing/logger');
@@ -26,7 +26,6 @@ const isMac = process.platform === 'darwin';
 const ASSETS = path.join(__dirname, '..', 'assets');
 
 function stateLabel(state = controller.state) {
-  if (state === STATES.STANDBY) return `Asleep — press ${hotkeyLabel()} to wake`;
   return state === STATES.AWAKE ? 'Awake — listening' : 'Off';
 }
 
@@ -221,16 +220,23 @@ function startAutoUpdates() {
 
 // ---- Tray menu ------------------------------------------------------------------
 
+// Licenses for the speech model and runtime (OpenMDW-1.1 requires shipping
+// its text). Packaged builds keep the file in resources/, outside the asar,
+// so the system viewer can open it, and as .txt so every OS has a viewer.
+function openNotices() {
+  const file = app.isPackaged
+    ? path.join(process.resourcesPath, 'THIRD_PARTY_NOTICES.txt')
+    : path.join(__dirname, '..', 'THIRD_PARTY_NOTICES.md');
+  shell.openPath(file).then((error) => {
+    if (error) logger.warn('could not open third-party notices', { file, error });
+  });
+}
+
 function buildContextMenu() {
   const on = controller.isOn;
   return Menu.buildFromTemplate([
     { label: stateLabel(), enabled: false },
-    ...(controller.state === STATES.STANDBY
-      ? [
-          { label: 'Wake up', click: () => controller.wake() },
-          { label: 'Turn off', click: () => controller.deactivate() },
-        ]
-      : [{ label: on ? 'Deactivate' : 'Activate', click: () => controller.toggle() }]),
+    { label: on ? 'Deactivate' : 'Activate', click: () => controller.toggle() },
     { label: 'Settings…', click: showPopover },
     { type: 'separator' },
     {
@@ -240,7 +246,8 @@ function buildContextMenu() {
       enabled: process.platform !== 'linux',
       click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
     },
-      { type: 'separator' },
+    { label: 'Third-Party Notices', click: openNotices },
+    { type: 'separator' },
     { label: 'Quit', accelerator: isMac ? 'Command+Q' : 'Ctrl+Q', click: () => app.quit() },
   ]);
 }

@@ -4,7 +4,8 @@ Status: approved. Phase 0 done 2026-12-08: go, with the user's decisions
 below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 done
 2026-12-08 (results at the end). Phase 2 done 2026-12-09. Phase 3 done 2026-12-09 with the
 recommended answers to Q1–Q3 (results at the end). Phase 4 done 2026-12-09
-(scope changed: pass-through text plus hunk edits; see results). Phase 5 next.
+(scope changed: pass-through text plus hunk edits; see results). Phase 5 done
+2026-12-09; standby folded into Off the same day (see Phase 5 results). Phase 6 next.
 
 ## Goal
 
@@ -448,7 +449,7 @@ Revised with the user on 2026-12-09:
   text.
 - `test/state.test.js`: standby transitions (timer → standby, hotkey from
   standby → awake, off unloads); remove wake-word cases.
-- `test/text.test.js` (new): `joinUtterance` cases, tag stripping.
+- ~~`test/text.test.js`~~: dropped; Phase 4 removed all text processing.
 - Worker protocol: unit-test the main-side client against a fake worker
   (a `MessagePort` pair), not the real model.
 - `npm test` and `npm run lint` green.
@@ -840,3 +841,48 @@ Streamer smoke: 19/20 identical to one-stream beam, WER 25.0% (55/220, same
 as greedy through the Streamer), clip 07 "five five five", 14 and 18 now
 empty. Real time: median first text 843 ms after speech starts, commit
 1245 ms after it ends (greedy: 0.92 s / 1.17 s).
+
+## Phase 5 results (2026-12-09)
+
+- `@fugood/whisper.node` uninstalled (lockfile has no `@fugood` left); its
+  build excludes removed; `asarUnpack` now covers `node_modules/sherpa-onnx-*/**`.
+- `scripts/whisper-clips.js` deleted. Whisper mentions removed from
+  comments, `scripts/wer.js` and `scripts/sandbox/test.ps1` (now waits for
+  `nemotron-3.5-560ms-int8/encoder.int8.onnx` and greps `recognizer
+  loaded|engine stopped`).
+- README: Nemotron/sherpa credit, 680 MB first-run download, Off / Asleep /
+  Awake states with hotkey wake, wake-word settings removed, link to notices.
+  The mic usage string never mentioned Whisper.
+- `THIRD_PARTY_NOTICES.md`: OpenMDW-1.1 text (from openmdw.ai), model
+  origin (NVIDIA, sherpa-onnx int8 export), sherpa-onnx Apache-2.0, ONNX
+  Runtime MIT, Silero VAD MIT. The model card has no copyright notice beyond
+  "governed by OpenMDW-1.1", so none was invented. Packaged via
+  `extraResources` as `resources/THIRD_PARTY_NOTICES.txt` (plus
+  `LICENSE.txt`), outside the asar so the OS can open it; tray menu
+  **Third-Party Notices** opens it.
+- `npm run pack`: builds; sherpa addon and DLLs land in
+  `app.asar.unpacked/node_modules/sherpa-onnx-win-x64` (23 MB). The packed
+  exe (as Node) loads the addon through `app.asar` and decodes clip 07 with
+  the app's beam config: "five five five oh one four two…". Packed
+  `utilityProcess` was already proven in Phase 1 with the same unpack glob.
+  `dist/win-unpacked` is 405 MB, mostly Electron (exe 202 MB); `resources/` 79 MB.
+- Not done here: an installer build and sandbox run (`npm run dist`,
+  `npm run sandbox-test`) — Phase 7. npm now warns that install scripts
+  (electron, koffi, get-windows, uiohook-napi) aren't in an allow list;
+  existing builds are intact and `install-app-deps` rebuilt the native
+  modules during pack, so left alone.
+
+### Standby removed (user, 2026-12-09)
+
+Two states only, **Off** and **Awake**. The sleep timer (shown as "Auto-off
+timer"; the setting key stays `sleepTimerSeconds`) turns the app Off, and
+the hotkey toggles Off ↔ Awake. Keeping the model loaded is now internal:
+`SpeechService` loads the engine on first activation and keeps it while
+Off (mic stopped, typing session stopped, streamer `off`), releasing it
+only on quit or when the worker crashes (`engineError` drops the dead
+engine so the next activation reloads). Removed: `STATES.STANDBY`,
+`controller.wake()`, the streamer's `standby` mode, the "Asleep" label,
+the "Wake up / Turn off" tray items, the `--standby` CSS colour and
+`assets/tray-standby*` (the one-eyed `active.png` source art is kept but
+unused). Turning off still drops an utterance in progress; the timer only
+fires after a stretch without speech, so nothing is in progress then.
