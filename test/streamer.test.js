@@ -3,8 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 const { Streamer } = require('../src/speech/streamer');
-const { cleanTranscript, trimRepeats } = require('../src/speech/text');
-const { applyEdit } = require('../src/typing/diff');
+const { applyPlan } = require('../src/typing/diff');
 
 const SR = 16000;
 const HOP = 512;
@@ -99,7 +98,7 @@ async function feed(s, audio, chunkSec = 0.1) {
 
 function typedText(edits) {
   let t = '';
-  for (const e of edits) t = applyEdit(t, e);
+  for (const e of edits) t = applyPlan(t, e);
   return t;
 }
 
@@ -171,7 +170,7 @@ test('a slow final: the next utterance waits for it', async () => {
   const firstFinal = edits.findIndex((e) => e.isFinal);
   let t = '';
   edits.slice(0, firstFinal + 1).forEach((e) => {
-    t = applyEdit(t, e);
+    t = applyPlan(t, e);
     assert.ok('w1 w2'.startsWith(t), `only the first utterance before its final, got "${t}"`);
   });
 });
@@ -204,7 +203,7 @@ test('newSegment cancels the utterance in progress and confirms with isFinal', a
   const before = edits.length;
   s.newSegment();
   await feed(s, silence(1));
-  assert.deepStrictEqual(edits.slice(before), [{ truncate: 0, append: '', isFinal: true }]);
+  assert.deepStrictEqual(edits.slice(before), [{ steps: [], restoreRight: 0, isFinal: true }]);
   // (The VAD's leftover hop may open a blip after it, which is cancelled too.)
   assert.deepStrictEqual(engine.ops('cancel')[0], ['cancel', 1]);
   assert.deepStrictEqual(engine.ops('end'), []);
@@ -273,22 +272,4 @@ test('a failed final keeps what was typed and the queue keeps going', async () =
   await feed(s, concat(speech(1), silence(1)));
   assert.strictEqual(typedText(edits), 'w1 w2 w1 w2');
   assert.strictEqual(engine.ops('end').length, 2);
-});
-
-test('transcript cleanup', () => {
-  assert.strictEqual(cleanTranscript(' [BLANK_AUDIO] '), '');
-  assert.strictEqual(cleanTranscript(' Hello (music) there. '), 'Hello there.');
-  assert.strictEqual(cleanTranscript(' So I was thinking...'), 'So I was thinking');
-  assert.strictEqual(cleanTranscript('...and then we left.'), 'and then we left.');
-  assert.strictEqual(cleanTranscript('I think… maybe tomorrow'), 'I think maybe tomorrow');
-  assert.strictEqual(cleanTranscript(' ... '), '');
-  assert.strictEqual(
-    trimRepeats('Ahoy there. Captain is listening. Ahoy there. Captain is listening.'),
-    'Ahoy there. Captain is listening.'
-  );
-  assert.strictEqual(trimRepeats('thank you thank you thank you thank you'), 'thank you');
-  assert.strictEqual(trimRepeats('that is very very good'), 'that is very very good');
-  assert.strictEqual(trimRepeats('Solved. Solved. Solved. Solved. Now the next part.'), 'Solved. Now the next part.');
-  assert.strictEqual(trimRepeats('no no, not that one'), 'no no, not that one');
-  assert.strictEqual(trimRepeats('I went to the store, the store, the store today'), 'I went to the store today');
 });

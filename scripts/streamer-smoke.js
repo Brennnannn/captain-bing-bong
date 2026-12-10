@@ -19,7 +19,7 @@ const path = require('node:path');
 const { app } = require('electron');
 const { createEngine } = require('../src/speech/engine');
 const { Streamer } = require('../src/speech/streamer');
-const { applyEdit } = require('../src/typing/diff');
+const { applyPlan } = require('../src/typing/diff');
 const { wer, readRefs } = require('./wer');
 
 const SR = 16000;
@@ -78,8 +78,8 @@ async function main(opts) {
   let firstTextAt = null;
   const commits = [];
   streamer.on('edit', (e) => {
-    typed = applyEdit(typed, e);
-    if (firstTextAt == null && e.append) firstTextAt = performance.now();
+    typed = applyPlan(typed, e);
+    if (firstTextAt == null && typed) firstTextAt = performance.now();
     if (e.isFinal) commits.push(performance.now());
   });
   let lastSpeechAt = null;

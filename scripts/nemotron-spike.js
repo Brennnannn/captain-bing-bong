@@ -24,6 +24,8 @@
 //                       against tokens.txt into a temp hotwords file (lower + Capitalized)
 //   --hotwords-score n  default 1.5
 //   --beam              modified_beam_search without hotwords
+//   --paths <n>         beam width (maxActivePaths, default 4)
+//   --blank-penalty <x> sherpa blankPenalty (subtracted from the blank logit)
 //   --threads <n>       default min(4, cores/2)
 //   --realtime          pace input at real time (wall-clock latency instead of max speed)
 //   --lang <code>       stream language option (default en; never left unset)
@@ -44,7 +46,7 @@ function parseArgs(argv) {
   const start = argv.findIndex((a) => a.startsWith('--'));
   const args = start < 0 ? [] : argv.slice(start);
   const opts = { chunk: 560, quant: 'fp32', lang: 'en', hotwordsScore: 1.5 };
-  const takes = new Set(['dir', 'models', 'chunk', 'quant', 'wav', 'clips', 'out', 'hotwords', 'wake', 'hotwords-score', 'threads', 'lang', 'lead']);
+  const takes = new Set(['dir', 'models', 'chunk', 'quant', 'wav', 'clips', 'out', 'hotwords', 'wake', 'hotwords-score', 'threads', 'lang', 'lead', 'paths', 'blank-penalty']);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith('--')) continue;
@@ -131,9 +133,10 @@ function createRecognizer(sherpa, dir, opts) {
       debug: opts.debug ? 1 : 0,
     },
     decodingMethod: beam ? 'modified_beam_search' : 'greedy_search',
-    maxActivePaths: 4,
+    maxActivePaths: Number(opts.paths || 4),
     enableEndpoint: 0,
   };
+  if (opts.blankPenalty != null) config.blankPenalty = Number(opts.blankPenalty);
   if (opts.hotwords) {
     config.hotwordsFile = path.resolve(opts.hotwords);
     config.hotwordsScore = opts.hotwordsScore;

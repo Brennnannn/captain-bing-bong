@@ -147,7 +147,7 @@ class SpeechService extends EventEmitter {
     engine.on('error', (error) => this.engineError(engine, error));
     this.engine = engine;
     this.streamer = new Streamer({ engine });
-    this.streamer.on('edit', ({ truncate, append, isFinal, keep }) => typing.queueEdit(truncate, append, isFinal, keep));
+    this.streamer.on('edit', ({ steps, restoreRight, isFinal }) => typing.queueEdit({ steps, restoreRight }, isFinal));
     this.streamer.on('speech', () => this.controller.noteSpeech());
     this.streamer.on('error', (error) => {
       // Once the worker has died every chunk fails the same way; engineError()

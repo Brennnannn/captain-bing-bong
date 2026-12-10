@@ -3,7 +3,8 @@
 Status: approved. Phase 0 done 2026-12-08: go, with the user's decisions
 below (wake words removed, 560 ms int8, spoken-form numbers). Phase 1 done
 2026-12-08 (results at the end). Phase 2 done 2026-12-09. Phase 3 done 2026-12-09 with the
-recommended answers to Q1–Q3 (results at the end). Phase 4 next.
+recommended answers to Q1–Q3 (results at the end). Phase 4 done 2026-12-09
+(scope changed: pass-through text plus hunk edits; see results). Phase 5 next.
 
 ## Goal
 
@@ -401,16 +402,20 @@ unused.
 - **Q3 Models:** move the `MODELS` swap from Phase 5 into Phase 3 so the app
   runs end to end now (recommended), or keep it in Phase 5?
 
-### Phase 4 — Text (≈0.5 day)
+### Phase 4 — Text and edits (≈0.5 day)
 
-- `src/speech/text.js`: drop `ANNOTATION`, `trimRepeats`,
-  `stripEllipses` (Whisper-only failure modes). Keep `norm`.
-- Add `joinUtterance(committed, text)`: each utterance is a fresh stream,
-  so the model capitalizes its first word and may end it with a period even
-  mid-sentence. Rule of thumb: if `committed` doesn't end in `.?!` and the
-  new text's first word isn't `I`/`I'm`/etc. or an all-caps/proper-looking
-  token, lowercase its first letter. Keep it conservative; test it.
-- Strip any `<xx-XX>` language tag defensively.
+Revised with the user on 2026-12-09:
+
+- Text goes through **exactly as the model sends it**. No lowercasing join
+  and no added periods; punctuation gets tuned later. Language tags appear
+  only when the language is left unset, and we always set it, so nothing
+  strips them.
+- `src/speech/text.js` deleted (the Whisper cleanup: `ANNOTATION`,
+  `trimRepeats`, `stripEllipses`, `cleanTranscript`; `norm` had no other users).
+- **Hunk edits** (ported from getitout `diff-hunks.ts`, branch
+  `wip/pairing-and-arrow-diff`) replace the prefix/suffix diff, so only the
+  changed runs are retyped. See Phase 4 results.
+- Greedy repeat loop: investigate first, then decide the fix (see Phase 4 results).
 
 ### Phase 5 — Models, config, packaging, license (≈1 day)
 
@@ -767,3 +772,71 @@ For Phase 7: lower `tailSec` (about 600 ms of real silence is fed before it
 now); try `endSilenceMs` 400–500; check whether a shorter preroll is enough
 with live mic audio, where background noise precedes speech instead of the
 clips' digital lead-in.
+
+## Phase 4 results (2026-12-09)
+
+**Text:** passed through untouched. `src/speech/text.js` deleted.
+
+**Hunk edits:** `src/typing/diff.js` is now getitout's hunk planner
+(`computeHunks`, `planEdit` → `{ steps: [skip | replace], restoreRight }`),
+counted in code points so one key press covers one emoji. `src/typing/play.js`
+walks a plan over each platform's left/right/backspace/type primitives;
+Windows, nut.js and Linux players all use it. The streamer emits
+`{ steps, restoreRight, isFinal }` and the typist plays the plan. With one
+change it costs the same as the old prefix/suffix diff; with two changes far
+apart only the two changed runs are retyped. getitout also batches typing
+through real VK keys (`VkKeyScanExW`) instead of paced unicode packets; that
+was not ported (separate speed-up, Phase 7 candidate).
+
+**Greedy repeat loop (clip 07, "Call me back at 555-0142"):**
+
+- Every greedy run at 560 ms, int8 and fp32 alike, types 12× "five" where 3 are
+  spoken. The partial timeline shows all 9 extras arrive in **one 560 ms
+  chunk** (1.80 → 2.36 s): "at five" → "at five ×12". Real speech can't put
+  11 words in 0.56 s, so this is the decoder, not the audio.
+- Cause: RNN-T greedy decoding may emit several tokens per encoder frame.
+  After "five five", the prediction network's context says "another five"
+  and that narrowly beats blank on the same frames. Greedy commits to each
+  step and never compares against the "emit blank" path, so it runs away
+  until the per-frame symbol cap. Evidence that it's a near-tie with blank:
+  `blankPenalty 0.5` (favours tokens) makes it 22 fives; negative values are
+  ignored by sherpa for this model (−0.5, −1, −4 all identical).
+- It depends on frame alignment, not the weights: int8 1120 ms is fine,
+  fp32 1120 ms loops, and int8 560 ms with 1.0 s lead silence is fine.
+- `modified_beam_search` (4 paths) on the same int8 model gives exactly
+  "five five five", because a runaway path scores below the blank path
+  and is pruned. Over the 20 clips WER is 23.2% vs greedy 24.1%, RTF 0.38
+  vs 0.34, **but** it returns empty text for the one-word clips 14 and 18
+  ("Bong, are you listening", "Captain") and drops some commas. So it's not
+  a free swap.
+- Fix still to be decided with the user. Hand-rolled repeat guards are
+  out (user, 2026-12-09): prefer the stock decoder over our own patches.
+
+**Why beam search returns empty text on clips 14/18 (2026-12-09):**
+
+- It isn't a setting or a bug. Beam width 2/4/8, 0.3–1.0 s leading silence
+  or faint noise, and 2 s extra tail all leave 18 ("Captain"), 19 ("Bing
+  bong") and 20 ("Cap") empty under beam.
+- Greedy is fragile on the same clips: empty on 19 and 20 alone, and on 18
+  as soon as any lead-in is added. In the real Streamer (1 s preroll),
+  18 comes out but 19 and 20 type nothing.
+- Earlier speech in the same stream helps a little but doesn't fix it: after
+  "Okay, sounds good" + 1 s, greedy gives "capital" / "bing bones" / nothing;
+  beam drops all three.
+- Mechanism: beam search compares whole running versions of the sentence,
+  and each extra word has to earn its score. A lone, unusual word with no
+  context (a made-up name) scores below the "no word" version and gets
+  dropped. That's the same conservatism that removes the runaway fives.
+  Greedy types any word that beats "no word" on a single frame, so it gets
+  more lone words through (sometimes wrong) but can loop.
+- Clips 13–20 were recorded for wake words (now removed) and are
+  unusual names, the hardest case. Common short replies ("Yes.", "Thanks.",
+  "Sounds good.") haven't been tested alone; clip 02 "Okay, sounds good"
+  works under both. Need a few recorded clips of those before choosing.
+
+**Decision (user, 2026-12-09): beam search.** `RECOGNIZER.decodingMethod
+= 'modified_beam_search'`, `maxActivePaths: 4`, passed to the worker. Real
+Streamer smoke: 19/20 identical to one-stream beam, WER 25.0% (55/220, same
+as greedy through the Streamer), clip 07 "five five five", 14 and 18 now
+empty. Real time: median first text 843 ms after speech starts, commit
+1245 ms after it ends (greedy: 0.92 s / 1.17 s).

@@ -20,7 +20,7 @@ const SEGMENT_CONFIRMATION_TIMEOUT_MS = 2000;
 
 // The producer always sends a diff against its own last-sent string — no
 // reconstructed "master transcript" lives here. This module's only job is
-// to play each edit (truncate N chars, then type this string), or not play
+// to play each edit plan, or not play
 // it at all while paused.
 
 // Keystroke playback is paced, so a focus switch can land mid-playback.
@@ -129,18 +129,16 @@ function runOnQueue(fn) {
 }
 
 /**
- * Queue an edit: step left over `keep` characters, delete `truncate`
- * characters, type `append`, then step right over `keep` again (see
- * diffTranscript). With keep = 0 it's plain backspace-and-type at the end.
+ * Queue an edit plan (see diff.js planEdit): arrow over unchanged runs,
+ * backspace and retype each changed run in place, then arrow back to the
+ * end. An empty plan with isFinal = true still counts as a segment boundary.
  *
- * @param {number} truncate
- * @param {string} append
+ * @param {import('./diff').EditPlan} plan
  * @param {boolean} [isFinal=false]  true at a segment boundary
- * @param {number} [keep=0]  unchanged characters after the edit
  * @returns {Promise<void>} resolves once this edit has played (or been dropped)
  */
-function queueEdit(truncate, append, isFinal = false, keep = 0) {
-  return runOnQueue(() => applyEdit(truncate, append, isFinal, keep));
+function queueEdit(plan, isFinal = false) {
+  return runOnQueue(() => applyEdit(plan, isFinal));
 }
 
 /** Resolves once everything queued so far has played. */
@@ -148,7 +146,7 @@ function drain() {
   return pending;
 }
 
-async function applyEdit(truncate, append, isFinal, keep) {
+async function applyEdit(plan, isFinal) {
   if (paused) {
     if (awaitingSegmentConfirmation && isFinal) {
       logger.debug('typist: segment confirmed, resuming');
@@ -158,24 +156,16 @@ async function applyEdit(truncate, append, isFinal, keep) {
     // the confirmation, or arriving while parked in our own window.
     return;
   }
+  if (!plan.steps.length) return;
 
   const myEpoch = epoch;
   const shouldAbort = () => epoch !== myEpoch;
-  logger.debug('typist: playing edit', { truncate, append, keep, epoch: myEpoch });
+  logger.debug('typist: playing edit', { steps: plan.steps, restoreRight: plan.restoreRight, epoch: myEpoch });
 
-  if (process.platform === 'win32') {
-    await playEditWindows(truncate, append, shouldAbort, keep);
-    return;
-  }
-
-  const play = process.platform === 'linux' ? playEditLinux : playEditFallback;
-  const result = await play(truncate, append, shouldAbort, keep);
-  if (result.aborted) {
-    logger.debug('typist: playback superseded by a focus switch', {
-      playedBackspaces: result.playedBackspaces,
-      totalBackspaces: truncate,
-    });
-  }
+  const play =
+    process.platform === 'win32' ? playEditWindows : process.platform === 'linux' ? playEditLinux : playEditFallback;
+  const result = await play(plan, shouldAbort);
+  if (result && result.aborted) logger.debug('typist: playback superseded by a focus switch');
 }
 
 function isPaused() {

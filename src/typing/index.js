@@ -4,12 +4,12 @@
 //
 //   const typing = require('./typing');
 //   await typing.startSession({ onSegmentRequested: () => transcriber.newSegment() });
-//   typing.queueEdit(truncate, append, isFinal);   // or typing.typeText('hello')
+//   typing.queueEdit(planEdit(typed, next), isFinal);   // or typing.typeText('hello')
 //   typing.stopSession();
 
 const typist = require('./typist');
 const focusGuard = require('./focus-guard');
-const { diffTranscript } = require('./diff');
+const { planEdit, typePlan } = require('./diff');
 const { logger } = require('./logger');
 
 let active = false;
@@ -38,7 +38,7 @@ function stopSession() {
 
 /** Append plain text at the caret (no deletions). */
 function typeText(text) {
-  return typist.queueEdit(0, text, false);
+  return typist.queueEdit(typePlan(text), false);
 }
 
 module.exports = {
@@ -50,5 +50,5 @@ module.exports = {
   confirmSegment: typist.confirmSegment,
   drain: typist.drain,
   isPaused: typist.isPaused,
-  diffTranscript,
+  planEdit,
 };

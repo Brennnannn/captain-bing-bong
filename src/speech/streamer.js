@@ -24,7 +24,7 @@
 
 const { EventEmitter } = require('node:events');
 const { SAMPLE_RATE, STREAM } = require('./config');
-const { diffTranscript } = require('../typing/diff');
+const { planEdit } = require('../typing/diff');
 
 const ms = (n) => Math.round((n * SAMPLE_RATE) / 1000);
 
@@ -109,7 +109,7 @@ class Streamer extends EventEmitter {
     this.typed = '';
     this.lastPartial = '';
     this.committed = '';
-    this.enqueue(gen, async () => this.emit('edit', { truncate: 0, append: '', isFinal: true }));
+    this.enqueue(gen, async () => this.emit('edit', { steps: [], restoreRight: 0, isFinal: true }));
   }
 
   /** Feed captured audio (Float32 mono 16 kHz). Serialized internally. */
@@ -285,14 +285,18 @@ class Streamer extends EventEmitter {
     });
   }
 
-  /** Text for the current utterance → minimal edit against what's typed. */
+  /**
+   * Text for the current utterance → an edit plan against what's typed.
+   * Only the changed runs are retyped; unchanged text between them is
+   * stepped over with arrow keys (see typing/diff.js).
+   */
   emitText(text, isFinal) {
     const display = text ? (this.committed ? ' ' : '') + text : '';
     const hadText = this.typed !== '';
-    const { truncate, append, keep } = diffTranscript(this.typed, display);
+    const { steps, restoreRight } = planEdit(this.typed, display);
     this.typed = display;
     // An empty utterance that never typed anything emits nothing.
-    if (truncate || append || (isFinal && hadText)) this.emit('edit', { truncate, append, keep, isFinal });
+    if (steps.length || (isFinal && hadText)) this.emit('edit', { steps, restoreRight, isFinal });
   }
 }
 

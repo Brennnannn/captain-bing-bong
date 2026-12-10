@@ -94,7 +94,7 @@ function setup() {
 const MODELS = { encoder: 'enc.onnx', decoder: 'dec.onnx', joiner: 'join.onnx', tokens: 'tokens.txt', vad: 'silero_vad.onnx' };
 const loud = (n) => new Float32Array(n).fill(0.5);
 
-test('init builds a greedy recognizer and a Silero Vad, warms up, replies ready', () => {
+test('init builds a beam-search recognizer and a Silero Vad, warms up, replies ready', () => {
   const t = setup();
   t.handle({ type: 'init', seq: 1, modelPaths: MODELS, chunk: 560, numThreads: 3 });
   const [ready] = t.take();
@@ -104,7 +104,8 @@ test('init builds a greedy recognizer and a Silero Vad, warms up, replies ready'
   assert.strictEqual(ready.info.chunk, 560);
   assert.strictEqual(ready.info.hopSamples, 512);
   const rc = t.sherpa.made.recognizers[0].config;
-  assert.strictEqual(rc.decodingMethod, 'greedy_search');
+  assert.strictEqual(rc.decodingMethod, 'modified_beam_search');
+  assert.strictEqual(rc.maxActivePaths, 4);
   assert.strictEqual(rc.modelConfig.numThreads, 3);
   assert.strictEqual(rc.modelConfig.transducer.encoder, 'enc.onnx');
   assert.strictEqual(rc.featConfig.featureDim, 128);

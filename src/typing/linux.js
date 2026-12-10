@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { logger } = require('./logger');
 const { playEditFallback } = require('./fallback');
+const { playPlan } = require('./play');
 
 const execFileAsync = promisify(execFile);
 
@@ -87,31 +88,26 @@ const commands = {
 };
 
 /**
- * @param {number} backspaces
- * @param {string} insert
+ * @param {import('./diff').EditPlan} plan
  * @param {() => boolean} shouldAbort
- * @param {number} [keep=0]  characters to step over with Left/Right (see diffTranscript)
+ * @returns {Promise<{ aborted: boolean }>}
  */
-async function playEditLinux(backspaces, insert, shouldAbort, keep = 0) {
+async function playEditLinux(plan, shouldAbort) {
   const which = pickBackend();
-  if (which === 'nut') return playEditFallback(backspaces, insert, shouldAbort, keep);
+  if (which === 'nut') return playEditFallback(plan, shouldAbort);
 
   const cmd = commands[which];
-  // Aborts send nothing more: focus has already moved to another window.
-  if (keep > 0) {
-    if (shouldAbort()) return { aborted: true, playedBackspaces: 0 };
-    await run(...cmd.key('Left', keep));
-  }
-  if (backspaces > 0) {
-    if (shouldAbort()) return { aborted: true, playedBackspaces: 0 };
-    await run(...cmd.key('BackSpace', backspaces));
-  }
-  for (const piece of chunks(insert, INSERT_CHUNK_CHARS)) {
-    if (shouldAbort()) return { aborted: true, playedBackspaces: backspaces };
-    await run(...cmd.type(piece));
-  }
-  if (keep > 0) await run(...cmd.key('Right', keep));
-  return { aborted: false, playedBackspaces: backspaces };
+  return playPlan(plan, shouldAbort, {
+    left: (n) => run(...cmd.key('Left', n)),
+    right: (n) => run(...cmd.key('Right', n)),
+    backspace: (n) => run(...cmd.key('BackSpace', n)),
+    async type(text, abort) {
+      for (const piece of chunks(text, INSERT_CHUNK_CHARS)) {
+        if (abort()) return;
+        await run(...cmd.type(piece));
+      }
+    },
+  });
 }
 
 module.exports = { playEditLinux };

@@ -6,6 +6,8 @@
 // koffi and user32.dll are loaded lazily on first use, so requiring this
 // module on macOS/Linux is harmless.
 
+const { playPlan } = require('./play');
+
 let api = null;
 
 function load() {
@@ -129,54 +131,41 @@ function keyRunEvents(vk, count, extended = false) {
 }
 
 /**
- * Plays an edit: `keep` Left presses, `backspaces` deletions, types
- * `insert`, then `keep` Right presses back to the end. Arrow and backspace
- * runs go out as batched chunks; each inserted character goes out as its
- * own paced down/up pair, with shouldAbort checked before every character
- * so a focus change can interrupt playback.
+ * Plays an edit plan (see diff.js). Arrow and backspace runs go out as
+ * batched chunks; each inserted character goes out as its own paced
+ * down/up pair, with shouldAbort checked before every character so a focus
+ * change can interrupt playback.
  *
- * @param {number} backspaces
- * @param {string} insert
+ * @param {import('./diff').EditPlan} plan
  * @param {() => boolean} shouldAbort
- * @param {number} [keep=0]
  */
-async function playEditWindows(backspaces, insert, shouldAbort, keep = 0) {
+async function playEditWindows(plan, shouldAbort) {
   const { sendEvents } = load();
-
-  if (keep > 0) {
-    if (shouldAbort()) return;
-    sendEvents(keyRunEvents(VK_LEFT, keep, true));
+  const run = async (vk, n, extended) => {
+    sendEvents(keyRunEvents(vk, n, extended));
     await delay(BACKSPACE_CHUNK_DELAY_MS);
-  }
-
-  // An abort means focus already moved to another window, so bail without
-  // sending anything more — Right presses would land in the new window. The
-  // focus change starts a fresh segment, so the old caret position is moot.
-  if (backspaces > 0) {
-    if (shouldAbort()) return;
-    sendEvents(keyRunEvents(VK_BACK, backspaces));
-    await delay(BACKSPACE_CHUNK_DELAY_MS);
-  }
-
-  // Iterating by UTF-16 code unit (not by code point) is intentional: it
-  // naturally handles characters outside the BMP as surrogate pairs, which
-  // is exactly what KEYEVENTF_UNICODE expects — Windows reassembles them.
-  // Keydown and keyup are separate calls so the keydown — the one
-  // TranslateMessage needs to resolve into a WM_CHAR — gets its own clear
-  // window before anything else follows it.
-  for (let i = 0; i < insert.length; i++) {
-    if (shouldAbort()) return;
-    const codeUnit = insert.charCodeAt(i);
-    sendEvents([unicodeEvent(codeUnit, false)]);
-    await delay(UNICODE_EVENT_DELAY_MS);
-    sendEvents([unicodeEvent(codeUnit, true)]);
-    await delay(UNICODE_EVENT_DELAY_MS);
-  }
-
-  if (keep > 0) {
-    sendEvents(keyRunEvents(VK_RIGHT, keep, true));
-    await delay(BACKSPACE_CHUNK_DELAY_MS);
-  }
+  };
+  return playPlan(plan, shouldAbort, {
+    left: (n) => run(VK_LEFT, n, true),
+    right: (n) => run(VK_RIGHT, n, true),
+    backspace: (n) => run(VK_BACK, n, false),
+    // Iterating by UTF-16 code unit (not by code point) is intentional: it
+    // naturally handles characters outside the BMP as surrogate pairs,
+    // which is exactly what KEYEVENTF_UNICODE expects — Windows reassembles
+    // them. Keydown and keyup are separate calls so the keydown — the one
+    // TranslateMessage needs to resolve into a WM_CHAR — gets its own clear
+    // window before anything else follows it.
+    async type(text, abort) {
+      for (let i = 0; i < text.length; i++) {
+        if (abort()) return;
+        const codeUnit = text.charCodeAt(i);
+        sendEvents([unicodeEvent(codeUnit, false)]);
+        await delay(UNICODE_EVENT_DELAY_MS);
+        sendEvents([unicodeEvent(codeUnit, true)]);
+        await delay(UNICODE_EVENT_DELAY_MS);
+      }
+    },
+  });
 }
 
 module.exports = { playEditWindows };

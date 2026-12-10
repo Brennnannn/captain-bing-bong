@@ -38,6 +38,12 @@ const RECOGNIZER = Object.freeze({
   chunkMs: 560, // the export's chunk size (informational; it's baked into the model)
   numThreads: 0, // 0 = min(4, cores / 2), chosen by the worker
   tailSec: 1.2, // silence fed before inputFinished() so the last words get decoded
+  // Beam search, not greedy. Greedy can run away on repeated words (clip 07,
+  // "555-0142", typed twelve fives); beam search compares whole hypotheses
+  // and prunes the runaway. Costs ~12% more compute and is more likely to
+  // drop a lone, unusual word. See Phase 4 results in the build plan.
+  decodingMethod: 'modified_beam_search',
+  maxActivePaths: 4,
 });
 
 // Silero VAD settings for sherpa-onnx's Vad (in the worker). It reports

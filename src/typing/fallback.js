@@ -9,6 +9,8 @@
 // Linux: only used when neither xdotool nor wtype is installed (see
 // linux.js) — nut.js can't type shifted symbols or non-ASCII there.
 
+const { playPlan } = require('./play');
+
 let nut = null;
 
 function load() {
@@ -20,39 +22,24 @@ function load() {
 }
 
 /**
- * @param {number} backspaces
- * @param {string} insert
- * @param {() => boolean} shouldAbort  checked before every keystroke
- * @param {number} [keep=0]  characters to step over with Left/Right (see diffTranscript)
- * @returns {Promise<{ aborted: boolean, playedBackspaces: number }>}
+ * @param {import('./diff').EditPlan} plan
+ * @param {() => boolean} shouldAbort  checked before every step
+ * @returns {Promise<{ aborted: boolean }>}
  */
-async function playEditFallback(backspaces, insert, shouldAbort, keep = 0) {
+async function playEditFallback(plan, shouldAbort) {
   const { keyboard, Key } = load();
-  const tap = async (key, n) => {
+  const tap = (key) => async (n) => {
     for (let i = 0; i < n; i++) {
       await keyboard.pressKey(key);
       await keyboard.releaseKey(key);
     }
   };
-
-  if (keep > 0) {
-    if (shouldAbort()) return { aborted: true, playedBackspaces: 0 };
-    await tap(Key.Left, keep);
-  }
-
-  for (let i = 0; i < backspaces; i++) {
-    // Aborts send nothing more: focus has already moved to another window.
-    if (shouldAbort()) return { aborted: true, playedBackspaces: i };
-    await keyboard.pressKey(Key.Backspace);
-    await keyboard.releaseKey(Key.Backspace);
-  }
-
-  if (insert) {
-    if (shouldAbort()) return { aborted: true, playedBackspaces: backspaces };
-    await keyboard.type(insert);
-  }
-  await tap(Key.Right, keep);
-  return { aborted: false, playedBackspaces: backspaces };
+  return playPlan(plan, shouldAbort, {
+    left: tap(Key.Left),
+    right: tap(Key.Right),
+    backspace: tap(Key.Backspace),
+    type: (text) => keyboard.type(text),
+  });
 }
 
 module.exports = { playEditFallback };

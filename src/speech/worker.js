@@ -85,7 +85,8 @@ function createHandler({ sherpa, post, exit = () => {} }) {
         provider: 'cpu',
         debug: 0,
       },
-      decodingMethod: 'greedy_search',
+      decodingMethod: RECOGNIZER.decodingMethod,
+      maxActivePaths: RECOGNIZER.maxActivePaths,
       enableEndpoint: 0, // the streamer decides where utterances end
     });
     const loadMs = performance.now() - t0;
