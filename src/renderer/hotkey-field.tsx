@@ -11,7 +11,7 @@ type HotkeyFieldProps = {
 /**
  * The activation hotkey: click, then press a key combo or a side mouse button. Not a package
  * field: it records a shortcut rather than typing a value, and writes it into the form with
- * `setFormField`, so it saves through the form like the other settings.
+ * `setFormField`, so it's saved with the form's Save like the other settings.
  */
 export function HotkeyField({ error }: HotkeyFieldProps) {
   const { form, setFormField } = useFormFull<SettingsForm>();
@@ -36,9 +36,9 @@ export function HotkeyField({ error }: HotkeyFieldProps) {
 
     const commit = (accel: string) => {
       setCapturing(false);
-      // A new hotkey saves (main re-registers it); the same one changes nothing, so restore it here
-      if (accel === form.hotkey) window.bingBong.setCapturingHotkey(false);
-      else setFormField('hotkey', accel);
+      // The saved hotkey works again until Save registers the new one
+      window.bingBong.setCapturingHotkey(false);
+      setFormField('hotkey', accel);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -75,7 +75,7 @@ export function HotkeyField({ error }: HotkeyFieldProps) {
       window.removeEventListener('mousedown', onMouseDown, true);
       window.removeEventListener('mouseup', onMouseUp, true);
     };
-  }, [capturing, form.hotkey, setFormField]);
+  }, [capturing, setFormField]);
 
   const hint = capturing
     ? notice ?? 'Press a key combo (with a modifier, or an F-key) or a side mouse button. Esc cancels.'

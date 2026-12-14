@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Button, Card, Frame, Scroll } from 'b-ui-tiful';
+import { Button, Card, Frame } from 'b-ui-tiful';
 import logo from '../../assets/logo.png';
 import { formatAccelerator } from './accelerator';
 import { SettingsPanel } from './settings-form';
@@ -43,6 +43,13 @@ export function App() {
             {snap.stateLabel}
           </p>
         </div>
+        <Button
+          scheme={awake ? 'anti' : 'primary'}
+          className="ml-auto"
+          onClick={async () => setSnapshot(await window.bingBong.toggle())}
+        >
+          {awake ? 'Deactivate' : 'Activate'}
+        </Button>
       </header>
 
       {snap.firstRun && (
@@ -58,16 +65,7 @@ export function App() {
 
       <SpeechStatus speech={snap.speech} />
 
-      <Scroll>
-        <SettingsPanel snap={snap} />
-      </Scroll>
-
-      <footer className="flex items-center justify-between">
-        <Button scheme={awake ? 'anti' : 'primary'} onClick={async () => setSnapshot(await window.bingBong.toggle())}>
-          {awake ? 'Deactivate' : 'Activate'}
-        </Button>
-        <Button onClick={() => window.bingBong.quit()}>Quit</Button>
-      </footer>
+      <SettingsPanel snap={snap} />
     </Frame>
   );
 }

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { FormField, FormWrapper, SelectField, useFormFull, type SelectOption } from 'b-ui-tiful';
+import { useState } from 'react';
+import { Button, FormField, FormWrapper, Scroll, SelectField, useFormFull, type SelectOption } from 'b-ui-tiful';
 import { HotkeyField } from './hotkey-field';
 import { setSnapshot } from './snapshot';
-import type { Mic, SettingsUpdate, Snapshot } from './bing-bong';
+import type { Snapshot } from './bing-bong';
 
-/** The panel's form. The seconds field holds what's typed (a string) until it's a valid number. */
+/** The panel's form. The seconds field holds what's typed (a string) until it's saved. */
 export type SettingsForm = {
   hotkey: string;
   micDeviceId: string;
@@ -41,73 +41,76 @@ function micOptions(snap: Snapshot): SelectOption[] {
   return options;
 }
 
-/**
- * Saves the form as it changes: the panel has no Save button. Watches the form through
- * `useFormFull` and sends main only what changed since the last save. The seconds field waits
- * for a short pause in typing and for a valid number.
- */
-function AutoSave({ mics }: { mics: Mic[] }) {
-  const { form } = useFormFull<SettingsForm>();
-  const saved = useRef(form);
-
-  useEffect(() => {
-    const base = saved.current;
-    const update: SettingsUpdate = {};
-    if (form.hotkey !== base.hotkey) update.hotkey = form.hotkey;
-    if (form.micDeviceId !== base.micDeviceId) {
-      const mic = mics.find((m) => m.deviceId === form.micDeviceId);
-      update.micDeviceId = form.micDeviceId;
-      update.micLabel = mic ? mic.label : '';
-    }
-    const sleepChanged = form.sleepTimerSeconds !== base.sleepTimerSeconds && !sleepErrors(form.sleepTimerSeconds);
-    if (sleepChanged) update.sleepTimerSeconds = Number(form.sleepTimerSeconds);
-    if (Object.keys(update).length === 0) return;
-
-    const timer = setTimeout(async () => {
-      saved.current = form;
-      setSnapshot(await window.bingBong.updateSettings(update));
-    }, sleepChanged ? 500 : 0);
-    return () => clearTimeout(timer);
-  }, [form, mics]);
-
-  return null;
-}
-
-export function SettingsPanel({ snap }: { snap: Snapshot }) {
-  // The form starts from the first snapshot and is the source of truth after that: main only
-  // changes these settings when this form asks it to
-  const [initial] = useState<SettingsForm>(() => ({
+/** The form's values as saved in a snapshot. */
+function formFrom(snap: Snapshot): SettingsForm {
+  return {
     hotkey: snap.settings.hotkey,
     micDeviceId: selectedMic(snap),
     sleepTimerSeconds: String(snap.settings.sleepTimerSeconds),
-  }));
+  };
+}
+
+/** Save, enabled only when the form differs from what's saved. */
+function SaveButton({ saved }: { saved: SettingsForm }) {
+  const { form } = useFormFull<SettingsForm>();
+  const changed = (Object.keys(saved) as (keyof SettingsForm)[]).some((key) => form[key] !== saved[key]);
+  return (
+    <Button type="submit" scheme="primary" disabled={!changed}>
+      Save
+    </Button>
+  );
+}
+
+export function SettingsPanel({ snap }: { snap: Snapshot }) {
+  // What's saved, as the form holds it. A save replaces it with main's answer, which also resets
+  // the form to it (FormWrapper resets when `initial` changes), so a value main adjusted shows as saved
+  const [saved, setSaved] = useState<SettingsForm>(() => formFrom(snap));
+
+  const save = async (form: SettingsForm) => {
+    const mic = (snap.mics ?? []).find((m) => m.deviceId === form.micDeviceId);
+    const next = await window.bingBong.updateSettings({
+      hotkey: form.hotkey,
+      // The "(not connected)" choice keeps the saved mic as it was
+      ...(form.micDeviceId === snap.settings.micDeviceId || mic
+        ? { micDeviceId: form.micDeviceId, micLabel: mic ? mic.label : snap.settings.micLabel }
+        : {}),
+      sleepTimerSeconds: Number(form.sleepTimerSeconds),
+    });
+    setSnapshot(next);
+    setSaved(formFrom(next));
+  };
 
   return (
-    <FormWrapper initial={initial} className="flex flex-col gap-4">
-      <AutoSave mics={snap.mics ?? []} />
+    <FormWrapper initial={saved} onSubmit={save}>
+      <Scroll className="flex flex-col gap-4">
+        <HotkeyField error={snap.hotkeyError} />
 
-      <HotkeyField error={snap.hotkeyError} />
+        <div className="flex flex-col gap-1">
+          <SelectField<SettingsForm> fieldName="micDeviceId" label="Microphone" options={micOptions(snap)} />
+          {snap.micNotice && <p className="text-xs text-text-muted">{snap.micNotice}</p>}
+        </div>
 
-      <div className="flex flex-col gap-1">
-        <SelectField<SettingsForm> fieldName="micDeviceId" label="Microphone" options={micOptions(snap)} />
-        {snap.micNotice && <p className="text-xs text-text-muted">{snap.micNotice}</p>}
-      </div>
+        <div className="flex flex-col gap-1">
+          <FormField<SettingsForm>
+            fieldName="sleepTimerSeconds"
+            label="Auto-off timer (seconds)"
+            type="number"
+            min={0}
+            max={MAX_SLEEP_SECONDS}
+            step={5}
+            inputMode="numeric"
+            validation={sleepErrors}
+          />
+          <p className="text-xs text-text-muted">
+            After this long without speech it turns off; press the hotkey to turn it back on. 0 = never.
+          </p>
+        </div>
+      </Scroll>
 
-      <div className="flex flex-col gap-1">
-        <FormField<SettingsForm>
-          fieldName="sleepTimerSeconds"
-          label="Auto-off timer (seconds)"
-          type="number"
-          min={0}
-          max={MAX_SLEEP_SECONDS}
-          step={5}
-          inputMode="numeric"
-          validation={sleepErrors}
-        />
-        <p className="text-xs text-text-muted">
-          After this long without speech it turns off; press the hotkey to turn it back on. 0 = never.
-        </p>
-      </div>
+      <footer className="flex items-center justify-between">
+        <SaveButton saved={saved} />
+        <Button onClick={() => window.bingBong.quit()}>Quit</Button>
+      </footer>
     </FormWrapper>
   );
 }
