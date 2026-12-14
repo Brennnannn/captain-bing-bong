@@ -10,10 +10,8 @@ Source art is black line work on white, drawn on the same circle:
 Outputs, in assets/:
   icon.png                     512 px app icon (white disc, transparent outside)
   logo.png                     128 px popover logo (lines thickened a little)
-  tray-<state>[@2x].png        Windows/Linux tray: white disc + black lines,
+  tray-<state>[@2x].png        tray: white disc + black lines,
                                readable on dark and light taskbars alike
-  tray-<state>Template[@2x].png  macOS menu bar: black lines on transparent,
-                               tinted by macOS for light/dark menu bars
 Tray sizes are 16 px and 32 px (@2x). The line work is thickened before
 shrinking, or the hairline strokes would vanish at 16 px.
 """
@@ -91,20 +89,15 @@ def render(name, size):
     black = Image.new("RGBA", (size, size), (0, 0, 0, 255))
     colored = Image.composite(white, colored, fill)
     colored = Image.composite(black, colored, lines)
-
-    template = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    template.putalpha(lines)
-    return colored, template
+    return colored
 
 
 def main():
     for state, name in STATES.items():
         for size, suffix in ((16, ""), (32, "@2x")):
-            colored, template = render(name, size)
-            colored.save(OUT / f"tray-{state}{suffix}.png", optimize=True)
-            template.save(OUT / f"tray-{state}Template{suffix}.png", optimize=True)
-    render("logo", 512)[0].save(OUT / "icon.png", optimize=True)
-    render("logo", 128)[0].save(OUT / "logo.png", optimize=True)
+            render(name, size).save(OUT / f"tray-{state}{suffix}.png", optimize=True)
+    render("logo", 512).save(OUT / "icon.png", optimize=True)
+    render("logo", 128).save(OUT / "logo.png", optimize=True)
     print("icons written to", OUT)
 
 

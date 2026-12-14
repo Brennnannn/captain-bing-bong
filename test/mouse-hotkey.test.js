@@ -11,11 +11,11 @@ test('keyboard accelerators are not mouse bindings', () => {
   assert.strictEqual(parseMouseBinding(''), null);
 });
 
-test('side buttons work bare; modifiers parse per platform', () => {
+test('side buttons work bare; CommandOrControl means Ctrl', () => {
   assert.deepStrictEqual(parseMouseBinding('Mouse4'), { button: 4, mods: none });
   assert.deepStrictEqual(parseMouseBinding('Mouse5'), { button: 5, mods: none });
-  assert.deepStrictEqual(parseMouseBinding('CommandOrControl+Shift+Mouse4', 'win32').mods, { ...none, ctrl: true, shift: true });
-  assert.deepStrictEqual(parseMouseBinding('CommandOrControl+Mouse4', 'darwin').mods, { ...none, meta: true });
+  assert.deepStrictEqual(parseMouseBinding('CommandOrControl+Shift+Mouse4').mods, { ...none, ctrl: true, shift: true });
+  assert.deepStrictEqual(parseMouseBinding('Super+Mouse5').mods, { ...none, meta: true });
 });
 
 test('middle click needs a modifier; left/right are refused', () => {
@@ -27,7 +27,7 @@ test('middle click needs a modifier; left/right are refused', () => {
 });
 
 test('matching requires the same button and exactly the same modifiers', () => {
-  const b = parseMouseBinding('Shift+Mouse4', 'win32');
+  const b = parseMouseBinding('Shift+Mouse4');
   assert.ok(matches(b, { button: 4, shiftKey: true }));
   assert.ok(!matches(b, { button: 4 }));
   assert.ok(!matches(b, { button: 4, shiftKey: true, ctrlKey: true }));

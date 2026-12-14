@@ -3,7 +3,7 @@
 // Main-process side of mic capture: a hidden window owns getUserMedia (only
 // renderers can), and streams Float32 16 kHz chunks back over IPC.
 
-const { BrowserWindow, ipcMain, session, systemPreferences } = require('electron');
+const { BrowserWindow, ipcMain, session } = require('electron');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { logger } = require('../typing/logger');
@@ -76,13 +76,6 @@ class MicCapture extends EventEmitter {
 
   async start() {
     this.wanted = true;
-    if (process.platform === 'darwin') {
-      const ok = await systemPreferences.askForMediaAccess('microphone');
-      if (!ok) {
-        this.emit('status', { ok: false, error: 'Microphone access denied in System Settings' });
-        return;
-      }
-    }
     await this.ensureWindow();
     if (this.wanted) this.win.webContents.send('capture:command', { cmd: 'start', device: this.device });
   }

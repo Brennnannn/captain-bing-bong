@@ -1,0 +1,8 @@
+nodeLinker: hoisted
+
+allowBuilds:
+  electron: true
+  electron-winstaller: true
+  get-windows: true
+  koffi: true
+  uiohook-napi: true

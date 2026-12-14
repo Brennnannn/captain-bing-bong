@@ -10,8 +10,6 @@
 
 const { logger } = require('./logger');
 const { playEditWindows } = require('./windows');
-const { playEditFallback } = require('./fallback');
-const { playEditLinux } = require('./linux');
 
 // How long to wait for the producer to confirm a forced segment boundary
 // before giving up and resuming anyway, so a stalled producer can't leave
@@ -162,9 +160,7 @@ async function applyEdit(plan, isFinal) {
   const shouldAbort = () => epoch !== myEpoch;
   logger.debug('typist: playing edit', { steps: plan.steps, restoreRight: plan.restoreRight, epoch: myEpoch });
 
-  const play =
-    process.platform === 'win32' ? playEditWindows : process.platform === 'linux' ? playEditLinux : playEditFallback;
-  const result = await play(plan, shouldAbort);
+  const result = await playEditWindows(plan, shouldAbort);
   if (result && result.aborted) logger.debug('typist: playback superseded by a focus switch');
 }
 

@@ -24,6 +24,12 @@ realtime on CPU), so we stop depending on Vulkan/Metal.
 
 ## Decisions already made
 
+**Windows only** (decided 2026-12-09, after Phase 6): macOS and Linux have
+built-in dictation, so the nut.js and xdotool/wtype typing backends, macOS
+tray templates and microphone prompt, Linux tray handling and the mac/linux
+build targets were removed. Mentions of macOS, Linux, nut.js or other
+platforms below are history.
+
 | Decision | Choice | Notes |
 |---|---|---|
 | Model | `nvidia/nemotron-3.5-asr-streaming-0.6b` | Multilingual model; English forced per stream. Chosen over the English-only `nemotron-speech-streaming-en-0.6b` for its license. |

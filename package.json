@@ -2,13 +2,15 @@
   "name": "captain-bing-bong",
   "productName": "Captain Bing Bong",
   "version": "0.1.0",
-  "description": "Captain Bing Bong — a system tray / menu bar app built with Electron.",
+  "description": "Captain Bing Bong — a Windows tray dictation app built with Electron.",
   "main": "src/main.js",
   "license": "MIT",
   "author": "Brennnannn",
   "repository": "github:Brennnannn/Captain-Bing-Bong",
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "start": "electron .",
+    "dev": "electron .",
     "icons": "python scripts/build-icons.py",
     "lint": "node -e \"for (const f of require('fs').globSync('src/**/*.js')) require('child_process').execFileSync(process.execPath, ['--check', f], {stdio: 'inherit'})\"",
     "pack": "electron-builder --dir",
@@ -36,17 +38,6 @@
       { "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.txt" },
       { "from": "LICENSE", "to": "LICENSE.txt" }
     ],
-    "mac": {
-      "category": "public.app-category.utilities",
-      "target": [
-        "dmg",
-        "zip"
-      ],
-      "extendInfo": {
-        "LSUIElement": true,
-        "NSMicrophoneUsageDescription": "Captain Bing Bong listens to your microphone to transcribe speech locally, on this device."
-      }
-    },
     "win": {
       "target": [
         "nsis"
@@ -65,13 +56,6 @@
         "releaseType": "release"
       }
     ],
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "category": "Utility"
-    },
     "asarUnpack": [
       "node_modules/sherpa-onnx-*/**",
       "node_modules/koffi/**",
@@ -79,7 +63,6 @@
     ]
   },
   "dependencies": {
-    "@nut-tree-fork/nut-js": "^4.2.6",
     "electron-log": "^5.4.4",
     "electron-updater": "^6.8.11",
     "get-windows": "^9.3.0",

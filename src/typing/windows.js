@@ -9,8 +9,7 @@
 // for a smooth typing effect. Anything else (accents behind AltGr or dead keys, smart
 // punctuation, CJK, emoji) falls back to paced KEYEVENTF_UNICODE packets.
 //
-// koffi and user32.dll are loaded lazily on first use, so requiring this
-// module on macOS/Linux is harmless.
+// koffi and user32.dll are loaded lazily on first use.
 
 const { playPlan } = require('./play');
 

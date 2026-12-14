@@ -2,14 +2,11 @@
 
 const $ = (id) => document.getElementById(id);
 const api = window.bingBong;
-const isMac = api.platform === 'darwin';
 
 let snap = null;
 let capturing = false;
 
 // ---- Hotkey display + capture ---------------------------------------------
-
-const MAC_SYMBOLS = { CommandOrControl: '⌘', Command: '⌘', Cmd: '⌘', Control: '⌃', Ctrl: '⌃', Alt: '⌥', Option: '⌥', Shift: '⇧', Super: '⌘' };
 
 const MOUSE_NAMES = { Mouse3: 'Middle click', Mouse4: 'Mouse 4 (Back)', Mouse5: 'Mouse 5 (Forward)' };
 
@@ -18,11 +15,9 @@ function formatAccelerator(accel) {
   const parts = accel.split('+');
   const mouse = MOUSE_NAMES[parts[parts.length - 1]];
   if (mouse) parts.pop();
-  let text;
-  if (isMac) text = parts.map((p) => MAC_SYMBOLS[p] || p).join('');
-  else text = parts.map((p) => (p === 'CommandOrControl' ? 'Ctrl' : p === 'Super' ? 'Win' : p)).join(' + ');
+  const text = parts.map((p) => (p === 'CommandOrControl' ? 'Ctrl' : p === 'Super' ? 'Win' : p)).join(' + ');
   if (!mouse) return text;
-  return text ? `${text}${isMac ? ' ' : ' + '}${mouse}` : mouse;
+  return text ? `${text} + ${mouse}` : mouse;
 }
 
 // KeyboardEvent.code → Electron accelerator key name.
@@ -44,9 +39,8 @@ function keyFromCode(code) {
 
 function modsFromEvent(e) {
   const mods = [];
-  if (isMac ? e.metaKey : e.ctrlKey) mods.push('CommandOrControl');
-  if (isMac && e.ctrlKey) mods.push('Control');
-  if (!isMac && e.metaKey) mods.push('Super');
+  if (e.ctrlKey) mods.push('CommandOrControl');
+  if (e.metaKey) mods.push('Super');
   if (e.altKey) mods.push('Alt');
   if (e.shiftKey) mods.push('Shift');
   return mods;

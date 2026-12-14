@@ -22,7 +22,6 @@ if (process.env.CBB_FAKE_MIC) {
 // e.g. CBB_USER_DATA=/path/to/empty-folder npm start
 if (process.env.CBB_USER_DATA) app.setPath('userData', process.env.CBB_USER_DATA);
 
-const isMac = process.platform === 'darwin';
 const ASSETS = path.join(__dirname, '..', 'assets');
 
 function stateLabel(state = controller.state) {
@@ -49,13 +48,8 @@ if (!app.requestSingleInstanceLock()) {
 const iconCache = new Map();
 function trayIcon(state) {
   if (!iconCache.has(state)) {
-    // On macOS, a "Template" image is tinted automatically for light/dark
-    // menu bars; elsewhere the colored variant is used. The @2x file next
-    // to each is picked up automatically on high-DPI screens.
-    const file = isMac ? `tray-${state}Template.png` : `tray-${state}.png`;
-    const image = nativeImage.createFromPath(path.join(ASSETS, file));
-    if (isMac) image.setTemplateImage(true);
-    iconCache.set(state, image);
+    // The @2x file next to each is picked up automatically on high-DPI screens.
+    iconCache.set(state, nativeImage.createFromPath(path.join(ASSETS, `tray-${state}.png`)));
   }
   return iconCache.get(state);
 }
@@ -80,7 +74,6 @@ function refreshTray() {
   tray.setImage(trayIcon(controller.state));
   const detail = speech && speechStatusLabel(speech.status);
   tray.setToolTip(`Captain Bing Bong — ${detail || stateLabel()}`);
-  if (process.platform === 'linux') tray.setContextMenu(buildContextMenu());
 }
 
 // ---- Popover window ---------------------------------------------------------
@@ -96,8 +89,7 @@ function createPopover() {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    transparent: isMac,
-    backgroundColor: isMac ? '#00000000' : '#1e1f24',
+    backgroundColor: '#1e1f24',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -122,21 +114,15 @@ function positionPopover() {
   const display = screen.getDisplayNearestPoint({ x: trayBounds.x, y: trayBounds.y });
   const area = display.workArea;
 
-  let x = Math.round(trayBounds.x + trayBounds.width / 2 - winBounds.width / 2);
-  // Tray at the top (macOS, many Linux DEs) vs. bottom (Windows taskbar).
+  const x0 = Math.round(trayBounds.x + trayBounds.width / 2 - winBounds.width / 2);
+  // Taskbar at the bottom (the default) or moved to the top.
   const trayAtTop = trayBounds.y < area.y + area.height / 2;
-  let y = trayAtTop
+  const y0 = trayAtTop
     ? Math.round(trayBounds.y + trayBounds.height + 4)
     : Math.round(trayBounds.y - winBounds.height - 4);
 
-  // Some Linux trays report empty bounds; fall back to the top-right corner.
-  if (trayBounds.width === 0 && trayBounds.height === 0) {
-    x = area.x + area.width - winBounds.width - 8;
-    y = area.y + 8;
-  }
-
-  x = Math.max(area.x, Math.min(x, area.x + area.width - winBounds.width));
-  y = Math.max(area.y, Math.min(y, area.y + area.height - winBounds.height));
+  const x = Math.max(area.x, Math.min(x0, area.x + area.width - winBounds.width));
+  const y = Math.max(area.y, Math.min(y0, area.y + area.height - winBounds.height));
   popover.setPosition(x, y, false);
 }
 
@@ -200,7 +186,7 @@ function hotkeyLabel() {
   if (!accel) return 'the hotkey';
   return accel
     .split('+')
-    .map((p) => ({ CommandOrControl: isMac ? 'Cmd' : 'Ctrl', Super: 'Win', Mouse3: 'middle click', Mouse4: 'Mouse 4', Mouse5: 'Mouse 5' })[p] || p)
+    .map((p) => ({ CommandOrControl: 'Ctrl', Super: 'Win', Mouse3: 'middle click', Mouse4: 'Mouse 4', Mouse5: 'Mouse 5' })[p] || p)
     .join('+');
 }
 
@@ -243,24 +229,18 @@ function buildContextMenu() {
       label: 'Launch at Login',
       type: 'checkbox',
       checked: app.getLoginItemSettings().openAtLogin,
-      enabled: process.platform !== 'linux',
       click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
     },
     { label: 'Third-Party Notices', click: openNotices },
     { type: 'separator' },
-    { label: 'Quit', accelerator: isMac ? 'Command+Q' : 'Ctrl+Q', click: () => app.quit() },
+    { label: 'Quit', accelerator: 'Ctrl+Q', click: () => app.quit() },
   ]);
 }
 
 function createTray() {
   tray = new Tray(trayIcon(controller.state));
-  if (process.platform === 'linux') {
-    // Many Linux trays only support a context menu, not click events.
-    tray.setContextMenu(buildContextMenu());
-  } else {
-    tray.on('click', togglePopover);
-    tray.on('right-click', () => tray.popUpContextMenu(buildContextMenu()));
-  }
+  tray.on('click', togglePopover);
+  tray.on('right-click', () => tray.popUpContextMenu(buildContextMenu()));
   refreshTray();
 }
 
@@ -340,10 +320,8 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
-  // Tray-only: no Dock icon on macOS.
-  if (isMac && app.dock) app.dock.hide();
-  // Notifications on Windows are attributed to this id (matches build.appId).
-  if (process.platform === 'win32') app.setAppUserModelId('com.cbb.app');
+  // Notifications are attributed to this id (matches build.appId).
+  app.setAppUserModelId('com.cbb.app');
 
   settings = createSettingsStore(app.getPath('userData'));
   firstRun = settings.isNew;

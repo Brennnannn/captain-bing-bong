@@ -8,7 +8,7 @@ const { logger } = require('./logger');
 const inputHook = require('../input-hook');
 
 // How often to poll the foreground window to catch keybind-driven app
-// switches (Alt+Tab, Cmd+Tab, etc.) that involve no click at all. 250ms is
+// switches (Alt+Tab, Win+Tab, etc.) that involve no click at all. 250ms is
 // cheap and imperceptible for this purpose.
 const FOREGROUND_POLL_MS = 250;
 

@@ -14,7 +14,7 @@ const MODIFIERS = new Set(['CommandOrControl', 'Control', 'Ctrl', 'Command', 'Cm
  * Parse a mouse binding. Returns null if `accel` isn't one (a keyboard
  * accelerator), else { button, mods } or { error }.
  */
-function parseMouseBinding(accel, platform = process.platform) {
+function parseMouseBinding(accel) {
   if (typeof accel !== 'string') return null;
   const parts = accel.split('+');
   const m = /^Mouse(\d+)$/.exec(parts[parts.length - 1]);
@@ -22,12 +22,10 @@ function parseMouseBinding(accel, platform = process.platform) {
   const button = Number(m[1]);
   if (button < 3 || button > 5) return { error: 'Only the middle and side mouse buttons can be used.' };
 
-  const isMac = platform === 'darwin';
   const mods = { ctrl: false, alt: false, shift: false, meta: false };
   for (const p of parts.slice(0, -1)) {
     if (!MODIFIERS.has(p)) return { error: 'That shortcut isn’t valid.' };
-    if (p === 'CommandOrControl') mods[isMac ? 'meta' : 'ctrl'] = true;
-    else if (p === 'Control' || p === 'Ctrl') mods.ctrl = true;
+    if (p === 'CommandOrControl' || p === 'Control' || p === 'Ctrl') mods.ctrl = true;
     else if (p === 'Command' || p === 'Cmd' || p === 'Super') mods.meta = true;
     else if (p === 'Alt' || p === 'Option') mods.alt = true;
     else if (p === 'Shift') mods.shift = true;
