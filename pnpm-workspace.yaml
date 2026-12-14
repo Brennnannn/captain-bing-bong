@@ -2,6 +2,7 @@ nodeLinker: hoisted
 
 allowBuilds:
   electron: true
+  esbuild: true
   electron-winstaller: true
   get-windows: true
   koffi: true

@@ -9,20 +9,33 @@
   "repository": "github:Brennnannn/Captain-Bing-Bong",
   "packageManager": "pnpm@12.28.0",
   "scripts": {
-    "start": "electron .",
-    "dev": "electron .",
+    "start": "vite build && electron .",
+    "dev": "vite build && electron .",
     "icons": "python scripts/build-icons.py",
     "lint": "node -e \"for (const f of require('fs').globSync('src/**/*.js')) require('child_process').execFileSync(process.execPath, ['--check', f], {stdio: 'inherit'})\"",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder --publish never",
-    "release": "electron-builder --publish always",
+    "pack": "vite build && electron-builder --dir",
+    "dist": "vite build && electron-builder --publish never",
+    "release": "vite build && electron-builder --publish always",
     "sandbox-test": "node scripts/run-sandbox.js",
     "test": "node --test",
-    "postinstall": "electron-builder install-app-deps"
+    "postinstall": "electron-builder install-app-deps",
+    "build:renderer": "vite build",
+    "check:renderer": "tsc -p src/renderer"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "b-ui-tiful": "file:../b-ui-tiful/.pack/b-ui-tiful-2.4.0.tgz",
     "electron": "^39.0.0",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "tailwindcss": "^4.3.5",
+    "typescript": "5.9.2",
+    "vite": "^7.3.8"
   },
   "build": {
     "appId": "com.cbb.app",
@@ -30,13 +43,21 @@
     "icon": "assets/icon.png",
     "files": [
       "src/**/*",
+      "!src/renderer/**",
+      "build/renderer/**/*",
       "assets/**/*",
       "!assets/source/**",
       "package.json"
     ],
     "extraResources": [
-      { "from": "THIRD_PARTY_NOTICES.md", "to": "THIRD_PARTY_NOTICES.txt" },
-      { "from": "LICENSE", "to": "LICENSE.txt" }
+      {
+        "from": "THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
+      }
     ],
     "win": {
       "target": [

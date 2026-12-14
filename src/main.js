@@ -98,7 +98,8 @@ function createPopover() {
     },
   });
 
-  popover.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Built by Vite (`pnpm build:renderer`) from src/renderer
+  popover.loadFile(path.join(__dirname, '..', 'build', 'renderer', 'index.html'));
 
   // Hide when the user clicks elsewhere, like a native tray popover.
   popover.on('blur', () => {

@@ -7,56 +7,9 @@
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'"
     />
     <title>Captain Bing Bong</title>
-    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="panel">
-      <header>
-        <img src="../../assets/logo.png" alt="" class="logo" />
-        <div class="title">
-          <h1>Captain Bing Bong</h1>
-          <p class="status"><span id="dot" class="dot"></span><span id="stateLabel">Off</span></p>
-        </div>
-      </header>
-
-      <div id="welcome" class="welcome" hidden>
-        <p><strong>Ahoy! I live in your tray now.</strong></p>
-        <p>Press <span id="welcomeHotkey" class="kbd"></span> or click <strong>Activate</strong>, then talk: I type what you say into whatever app you're in. Everything stays on this computer.</p>
-      </div>
-
-      <div id="speechStatus" class="speech-status" hidden>
-        <p id="speechLabel"></p>
-        <progress id="speechProgress" max="1" value="0" hidden></progress>
-      </div>
-
-      <section class="settings">
-        <div class="field">
-          <label for="hotkey">Activation hotkey</label>
-          <button id="hotkey" type="button" class="hotkey" title="Click, then press a new shortcut"></button>
-          <p id="hotkeyHint" class="hint">Click, then press a new shortcut. Esc cancels.</p>
-        </div>
-
-        <div class="field">
-          <label for="mic">Microphone</label>
-          <select id="mic"></select>
-          <p id="micHint" class="hint" hidden></p>
-        </div>
-
-        <div class="field">
-          <label for="sleep">Auto-off timer</label>
-          <div class="row">
-            <input id="sleep" type="number" min="0" max="86400" step="5" inputmode="numeric" />
-            <span class="unit">seconds</span>
-          </div>
-          <p class="hint">After this long without speech it turns off; press the hotkey to turn it back on. 0 = never.</p>
-        </div>
-      </section>
-
-      <footer>
-        <button id="toggle" type="button" class="primary">Activate</button>
-        <button id="quit" type="button" class="ghost">Quit</button>
-      </footer>
-    </main>
-    <script src="renderer.js"></script>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
   </body>
 </html>
