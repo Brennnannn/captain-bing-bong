@@ -94,10 +94,9 @@ export function SettingsPanel({ snap }: { snap: Snapshot }) {
           <FormField<SettingsForm>
             fieldName="sleepTimerSeconds"
             label="Auto-off timer (seconds)"
-            type="number"
-            min={0}
-            max={MAX_SLEEP_SECONDS}
-            step={5}
+            // Text, not number: no browser constraints, so the range check is sleepErrors' alone and
+            // shows in the package's error style
+            type="text"
             inputMode="numeric"
             validation={sleepErrors}
           />
