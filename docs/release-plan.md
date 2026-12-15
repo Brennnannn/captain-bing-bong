@@ -6,7 +6,7 @@ Status: scope only, not built. README TODO item 2.
 
 - electron-builder `nsis` target, one-click per-user install, artifact
   `Captain-Bing-Bong-Setup-${version}.exe`.
-- `publish` to GitHub Releases (`Brennnannn/Captain-Bing-Bong`), plus
+- `publish` to GitHub Releases (`Brennnannn/captain-bing-bong`), plus
   `pnpm release` (publish) and `pnpm dist` (build only).
 - `electron-updater` checks GitHub Releases in packaged builds (launch + every
   6 h) and installs on quit. It reads `latest.yml` from the newest release.
@@ -35,10 +35,10 @@ this one command: it needs no install and works in a pnpm project; pnpm 12's
 
 **3. The stable link.** Two options:
 
-- `https://github.com/Brennnannn/Captain-Bing-Bong/releases/latest`: a page
+- `https://github.com/Brennnannn/captain-bing-bong/releases/latest`: a page
   that always shows the newest release; people click the `.exe` there. Works
   with no changes.
-- `https://github.com/Brennnannn/Captain-Bing-Bong/releases/latest/download/Captain-Bing-Bong-Setup.exe`:
+- `https://github.com/Brennnannn/captain-bing-bong/releases/latest/download/Captain-Bing-Bong-Setup.exe`:
   starts the download directly. Needs a version-free `artifactName`
   (`Captain-Bing-Bong-Setup.${ext}`), since the URL can't contain the version.
 

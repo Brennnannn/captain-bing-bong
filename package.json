@@ -6,7 +6,7 @@
   "main": "src/main.js",
   "license": "MIT",
   "author": "Brennnannn",
-  "repository": "github:Brennnannn/Captain-Bing-Bong",
+  "repository": "github:Brennnannn/captain-bing-bong",
   "packageManager": "pnpm@12.29.0",
   "scripts": {
     "start": "vite build && electron .",
@@ -72,7 +72,7 @@
       {
         "provider": "github",
         "owner": "Brennnannn",
-        "repo": "Captain-Bing-Bong",
+        "repo": "captain-bing-bong",
         "releaseType": "release"
       }
     ],

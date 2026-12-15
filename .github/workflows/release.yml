@@ -3,7 +3,7 @@ name: Release
 # Push a tag vX.Y.Z (matching package.json; `npm version patch` makes both) to build the
 # Windows installer and publish it as a GitHub Release. electron-updater in installed copies
 # reads that release's latest.yml. The stable download link:
-#   https://github.com/Brennnannn/Captain-Bing-Bong/releases/latest/download/Captain-Bing-Bong-Setup.exe
+#   https://github.com/Brennnannn/captain-bing-bong/releases/latest/download/Captain-Bing-Bong-Setup.exe
 on:
   push:
     tags: ["v*.*.*"]
