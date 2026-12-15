@@ -18,9 +18,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: pnpm
@@ -36,8 +36,26 @@ jobs:
       - run: pnpm check:renderer
       - run: pnpm lint
       - run: pnpm test
-      # Builds the renderer and the NSIS installer, then publishes the release with the .exe,
-      # its blockmap and latest.yml
-      - run: pnpm release
+      # Builds the renderer and the NSIS installer into dist/, without publishing
+      - run: pnpm dist
+      # Published here rather than by electron-builder, whose uploads raced to create the
+      # release and exited with only the blockmap attached (v0.1.0). The release stays a draft
+      # until everything is up, and latest.yml goes last, so neither the latest/download link
+      # nor an installed copy's updater ever sees a version whose installer isn't there yet.
+      - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          tag="$GITHUB_REF_NAME"
+          for f in dist/Captain-Bing-Bong-Setup.exe dist/Captain-Bing-Bong-Setup.exe.blockmap dist/latest.yml; do
+            [ -f "$f" ] || { echo "missing $f"; exit 1; }
+          done
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --draft=true
+          else
+            gh release create "$tag" --draft --title "${tag#v}" --generate-notes
+          fi
+          gh release upload "$tag" dist/Captain-Bing-Bong-Setup.exe dist/Captain-Bing-Bong-Setup.exe.blockmap --clobber
+          gh release upload "$tag" dist/latest.yml --clobber
+          gh release edit "$tag" --draft=false --latest
