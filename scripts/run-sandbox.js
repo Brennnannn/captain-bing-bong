@@ -19,7 +19,7 @@ if (!fs.existsSync(sandboxExe)) {
   console.error('then reboot.');
   process.exit(1);
 }
-if (!fs.readdirSync(dist).some((f) => /^Captain-Bing-Bong-Setup-.*\.exe$/.test(f))) {
+if (!fs.readdirSync(dist).some((f) => /^Captain-Bing-Bong-Setup.*\.exe$/.test(f))) {
   console.error('No installer in dist/. Run `npm run dist` first.');
   process.exit(1);
 }

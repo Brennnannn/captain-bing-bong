@@ -14,7 +14,7 @@ Set-Content -Path $summary -Value "Captain Bing Bong sandbox test`r`n"
 
 # 1. Copy the installer in, as if downloaded, and have Defender scan it.
 New-Item -ItemType Directory -Force C:\cbb\work | Out-Null
-$installer = Get-ChildItem C:\cbb\dist\Captain-Bing-Bong-Setup-*.exe | Select-Object -First 1
+$installer = Get-ChildItem C:\cbb\dist\Captain-Bing-Bong-Setup*.exe | Select-Object -First 1
 Copy-Item $installer.FullName C:\cbb\work\
 $setup = Join-Path C:\cbb\work $installer.Name
 Note "Installer: $($installer.Name) ($([math]::Round($installer.Length / 1MB)) MB)"

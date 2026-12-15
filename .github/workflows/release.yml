@@ -1,0 +1,43 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching package.json; `npm version patch` makes both) to build the
+# Windows installer and publish it as a GitHub Release. electron-updater in installed copies
+# reads that release's latest.yml. The stable download link:
+#   https://github.com/Brennnannn/Captain-Bing-Bong/releases/latest/download/Captain-Bing-Bong-Setup.exe
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # Its postinstall rebuilds the native modules for the app's Electron version.
+      # electron-builder downloads its own Electron to package with.
+      - run: pnpm install --frozen-lockfile
+      - name: Tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match package.json $version"; exit 1
+          fi
+      - run: pnpm check:renderer
+      - run: pnpm lint
+      - run: pnpm test
+      # Builds the renderer and the NSIS installer, then publishes the release with the .exe,
+      # its blockmap and latest.yml
+      - run: pnpm release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
