@@ -82,13 +82,14 @@ export function HotkeyField({ error }: HotkeyFieldProps) {
     : error ?? 'Click, then press a new shortcut or mouse button.';
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="stack gap-1">
       <label htmlFor="hotkey" className="text-sm font-medium">Activation hotkey</label>
       <button
         id="hotkey"
         type="button"
         onClick={() => (capturing ? cancel() : start())}
-        className={`w-full rounded-lg border bg-background px-2 py-1 text-left font-mono cursor-pointer ${capturing ? 'border-primary text-text-muted' : ''}`}
+        // The package's field look (FormField's input), so it lines up with the fields below it
+        className={`block w-full rounded-lg border bg-background px-1 text-left cursor-pointer ${capturing ? 'border-primary text-text-muted' : ''}`}
       >
         {capturing ? 'Press a shortcut…' : formatAccelerator(form.hotkey)}
       </button>

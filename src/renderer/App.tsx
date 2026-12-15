@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Button, Card, Frame } from 'b-ui-tiful';
+import { Button, Card, Layout } from 'b-ui-tiful';
 import logo from '../../assets/logo.png';
 import { formatAccelerator } from './accelerator';
 import { SettingsPanel } from './settings-form';
@@ -10,7 +10,7 @@ function SpeechStatus({ speech }: { speech: Snapshot['speech'] }) {
   if (!speech.label) return null;
   const downloading = speech.phase === 'downloading' && speech.total;
   return (
-    <div className={`flex flex-col gap-1 text-xs ${speech.phase === 'error' ? 'text-error' : 'text-text-muted'}`}>
+    <div className={`stack gap-1 text-xs ${speech.phase === 'error' ? 'text-error' : 'text-text-muted'}`}>
       <p>{speech.label}</p>
       {downloading && <progress className="h-1 w-full accent-primary" max={1} value={(speech.received ?? 0) / (speech.total ?? 1)} />}
     </div>
@@ -32,28 +32,30 @@ export function App() {
   if (!snap) return null;
   const awake = snap.state === 'awake';
 
-  return (
-    <Frame mode="fit" className="p-4 gap-4">
-      <header className="flex items-center gap-3">
-        <img src={logo} alt="" className="h-9 w-9" />
-        <div>
-          <h1 className="text-base font-semibold">Captain Bing Bong</h1>
-          <p className="flex items-center gap-1.5 text-xs text-text-muted">
-            <span className={`h-2 w-2 rounded-full ${awake ? 'bg-awake ring-3 ring-awake/30' : 'bg-off'}`} />
-            {snap.stateLabel}
-          </p>
-        </div>
-        <Button
-          scheme={awake ? 'anti' : 'primary'}
-          className="ml-auto"
-          onClick={async () => setSnapshot(await window.bingBong.toggle())}
-        >
-          {awake ? 'Deactivate' : 'Activate'}
-        </Button>
-      </header>
+  const header = (
+    <header className="row gap-3">
+      <img src={logo} alt="" className="h-9 w-9" />
+      <div>
+        <h1 className="text-base font-semibold">Captain Bing Bong</h1>
+        <p className="row gap-1.5 text-xs text-text-muted">
+          <span className={`h-2 w-2 rounded-full ${awake ? 'bg-awake ring-3 ring-awake/30' : 'bg-off'}`} />
+          {snap.stateLabel}
+        </p>
+      </div>
+      <Button
+        scheme={awake ? 'anti' : 'primary'}
+        className="ml-auto"
+        onClick={async () => setSnapshot(await window.bingBong.toggle())}
+      >
+        {awake ? 'Deactivate' : 'Activate'}
+      </Button>
+    </header>
+  );
 
+  return (
+    <Layout mode="page" header={header} className="gap-4">
       {snap.firstRun && (
-        <Card className="flex flex-col gap-1 p-3 text-xs">
+        <Card className="stack gap-1 text-xs">
           <p className="font-semibold">Ahoy! I live in your tray now.</p>
           <p>
             Press <kbd className="rounded border px-1 font-mono">{formatAccelerator(snap.settings.hotkey)}</kbd> or
@@ -66,6 +68,6 @@ export function App() {
       <SpeechStatus speech={snap.speech} />
 
       <SettingsPanel snap={snap} />
-    </Frame>
+    </Layout>
   );
 }

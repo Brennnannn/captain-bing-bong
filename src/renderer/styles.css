@@ -13,6 +13,8 @@
   --text-muted: #6b6f7a;
   --trim: rgb(0 0 0 / 0.1);
   --awake: #e0a400;
+  /* The popover is phone-narrow (340px), so the base padding applies; keep it roomy */
+  --layout-pad-base: 1rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -47,7 +49,7 @@ body {
   margin: 0;
   overflow: hidden;
   user-select: none;
-  @apply bg-background text-text border border-trim;
+  @apply bg-background border border-trim;
 }
 
 #root {

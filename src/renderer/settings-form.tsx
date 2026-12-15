@@ -82,31 +82,27 @@ export function SettingsPanel({ snap }: { snap: Snapshot }) {
 
   return (
     <FormWrapper initial={saved} onSubmit={save}>
-      <Scroll className="flex flex-col gap-4">
+      <Scroll className="stack gap-4">
         <HotkeyField error={snap.hotkeyError} />
 
-        <div className="flex flex-col gap-1">
+        <div className="stack gap-1">
           <SelectField<SettingsForm> fieldName="micDeviceId" label="Microphone" options={micOptions(snap)} />
           {snap.micNotice && <p className="text-xs text-text-muted">{snap.micNotice}</p>}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <FormField<SettingsForm>
-            fieldName="sleepTimerSeconds"
-            label="Auto-off timer (seconds)"
-            // Text, not number: no browser constraints, so the range check is sleepErrors' alone and
-            // shows in the package's error style
-            type="text"
-            inputMode="numeric"
-            validation={sleepErrors}
-          />
-          <p className="text-xs text-text-muted">
-            After this long without speech it turns off; press the hotkey to turn it back on. 0 = never.
-          </p>
-        </div>
+        <FormField<SettingsForm>
+          fieldName="sleepTimerSeconds"
+          label="Auto-off timer (seconds)"
+          info="After this long without speech it turns off; press the hotkey to turn it back on. 0 = never."
+          // Text, not number: no browser constraints, so the range check is sleepErrors' alone and
+          // shows in the package's error style
+          type="text"
+          inputMode="numeric"
+          validation={sleepErrors}
+        />
       </Scroll>
 
-      <footer className="flex items-center justify-between">
+      <footer className="row justify-between">
         <SaveButton saved={saved} />
         <Button onClick={() => window.bingBong.quit()}>Quit</Button>
       </footer>

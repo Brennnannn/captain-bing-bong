@@ -7,3 +7,7 @@ allowBuilds:
   get-windows: true
   koffi: true
   uiohook-napi: true
+
+# Our own package: take a release the day it's published
+minimumReleaseAgeExclude:
+  - b-ui-tiful

@@ -7,7 +7,7 @@
   "license": "MIT",
   "author": "Brennnannn",
   "repository": "github:Brennnannn/Captain-Bing-Bong",
-  "packageManager": "pnpm@12.28.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "start": "vite build && electron .",
     "dev": "vite build && electron .",
@@ -24,18 +24,17 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^5.2.0",
-    "b-ui-tiful": "file:../b-ui-tiful/.pack/b-ui-tiful-2.4.0.tgz",
-    "electron": "^39.0.0",
-    "electron-builder": "^26.0.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "b-ui-tiful": "^3.0.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7",
     "tailwindcss": "^4.3.5",
-    "typescript": "5.9.2",
-    "vite": "^7.3.8"
+    "typescript": "7.0.2",
+    "vite": "^8.4.3"
   },
   "build": {
     "appId": "com.cbb.app",
@@ -80,15 +79,16 @@
     "asarUnpack": [
       "node_modules/sherpa-onnx-*/**",
       "node_modules/koffi/**",
+      "node_modules/@koromix/koffi-*/**",
       "node_modules/uiohook-napi/**"
     ]
   },
   "dependencies": {
     "electron-log": "^5.4.4",
     "electron-updater": "^6.8.11",
-    "get-windows": "^9.3.0",
-    "koffi": "^2.16.4",
-    "sherpa-onnx-node": "2.0.3",
+    "get-windows": "^10.0.0",
+    "koffi": "^3.5.0",
+    "sherpa-onnx-node": "2.0.4",
     "uiohook-napi": "^1.5.5"
   }
 }
